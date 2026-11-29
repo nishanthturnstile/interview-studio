@@ -421,6 +421,7 @@ export const interviewErrorSchema = z.object({
 		"skills_changed",
 		"workflow_changed",
 		"draft_changed",
+		"evidence_changed",
 		"assessment_incomplete",
 		"l1_handoff_changed",
 		"pending_feedback_review",

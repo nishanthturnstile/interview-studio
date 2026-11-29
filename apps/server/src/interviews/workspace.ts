@@ -31,6 +31,7 @@ import { latestCodeRun, queueCodeRun, readCodeRun } from "./code-runs.ts";
 import { InterviewProblem } from "./problem.ts";
 import {
 	interviewArtifactHead as head,
+	interviewAssessmentVersion,
 	interviewRound,
 	interviewArtifactRevision as revision,
 } from "./schema.ts";
@@ -236,6 +237,11 @@ export function staffWorkspaceAccess(
 			and(
 				eq(interviewRound.id, id),
 				isNotNull(interviewRound.startedAt),
+				sql`not coalesce((select ${interviewAssessmentVersion.contentExpiredAt} is not null
+					or coalesce(${interviewAssessmentVersion.contentExpiresAt} <= clock_timestamp(), false)
+					from ${interviewAssessmentVersion}
+					where ${interviewAssessmentVersion.roundId} = ${interviewRound.id}
+					order by ${interviewAssessmentVersion.version} desc limit 1), false)`,
 				sql`coalesce(${staffGrant.role}, 'panelist') = 'panelist'`,
 			),
 		);

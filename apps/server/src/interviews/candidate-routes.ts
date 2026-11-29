@@ -19,6 +19,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie, setCookie } from "hono/cookie";
 import type { PgBoss } from "pg-boss";
+import type { CaptureHttp } from "../capture/http.ts";
 import { logger } from "../logger.ts";
 import type { StaffSettings } from "../staff/settings.ts";
 import {
@@ -27,6 +28,7 @@ import {
 	requestCode,
 	verifyCode,
 } from "./admission.ts";
+import { candidateToken } from "./candidate-access.ts";
 import { interviewClientAddress } from "./client-address.ts";
 import { artifactKind, readArtifactBody, readBody, uuidParam } from "./http.ts";
 import { InterviewProblem } from "./problem.ts";
@@ -50,6 +52,7 @@ export function interviewCandidateRoutes(
 	mail: Parameters<typeof requestCode>[2],
 	live?: WorkspaceLive,
 	boss?: Pick<PgBoss, "send">,
+	capture?: CaptureHttp,
 ) {
 	const app = new Hono();
 	const withSaveSlot = createWorkspaceSaveGate();
@@ -160,6 +163,28 @@ export function interviewCandidateRoutes(
 		logger.info({ stage: "interview_closed" }, "Interview lifecycle");
 		return c.json(interviewCompleteSchema.parse(result));
 	});
+	if (capture) {
+		app.get("/rounds/:id/capture", async (c) =>
+			c.json(
+				await capture.status(uuidParam(c.req.param("id")), {
+					role: "candidate",
+					tokenHash: candidateToken(getCookie(c, cookie)),
+				}),
+			),
+		);
+		app.get("/rounds/:id/capture/live", (c, next) =>
+			capture.open(c, next, uuidParam(c.req.param("id")), {
+				role: "candidate",
+				tokenHash: candidateToken(getCookie(c, cookie)),
+			}),
+		);
+		app.post("/rounds/:id/capture/stop", smallBody, (c) =>
+			capture.stop(c, uuidParam(c.req.param("id")), {
+				role: "candidate",
+				tokenHash: candidateToken(getCookie(c, cookie)),
+			}),
+		);
+	}
 	if (live)
 		app.get("/rounds/:id/live", async (c, next) => {
 			const id = uuidParam(c.req.param("id"));

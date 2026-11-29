@@ -28,6 +28,20 @@ import { PgBoss } from "pg-boss";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import WebSocket from "ws";
 import { createApp } from "../app.ts";
+import { processAssistance, requestAssistance } from "../capture/assistance.ts";
+import {
+	assistanceQueueOptions,
+	assistanceQueues,
+} from "../capture/assistance-provider.ts";
+import { changeEvidence, readEvidence } from "../capture/evidence.ts";
+import { sweepCaptureRetention } from "../capture/retention.ts";
+import {
+	approvedEvidence,
+	askedQuestion,
+	interviewAssistanceProposal,
+	interviewAssistanceRequest,
+	interviewCaptureContent,
+} from "../capture/schema.ts";
 import { changeCandidate, changeSkills } from "../drives/review.ts";
 import { drive, driveSkills } from "../drives/schema.ts";
 import { logger } from "../logger.ts";
@@ -85,6 +99,7 @@ import {
 } from "./scheduling.ts";
 import {
 	interviewArtifactRevision,
+	interviewAssessmentVersion,
 	interviewCodeRun,
 	interviewEvent,
 	interviewProgress,
@@ -3265,6 +3280,282 @@ describe.skipIf(!url)("interview workflows on PostgreSQL", () => {
 			scorecard: { ...scorecard, decision, rationale },
 		};
 	}
+
+	test("publishes selected evidence atomically and expires it without removing the L1 decision", async () => {
+		const item = await candidacy(first);
+		const { id } = await bookInterview(
+			database,
+			config,
+			staff.hr,
+			booking(item, { date: "2039-04-12" }),
+		);
+		const identity = { userId: staff.panelist, sessionId: randomUUID() };
+		await database.insert(staffSession).values({
+			id: identity.sessionId,
+			userId: identity.userId,
+			token: randomUUID(),
+			expiresAt: new Date(Date.now() + 120_000),
+		});
+		await database
+			.update(interviewRound)
+			.set({ state: "awaiting_feedback", revision: 1, closedAt: now })
+			.where(eq(interviewRound.id, id));
+		const { criteria } = await getAssignedAssessment(
+			database,
+			config,
+			staff.panelist,
+			id,
+		);
+		const content = completeDraft(
+			criteria?.skills.map(({ id }) => id) ?? [],
+			"pass",
+		);
+		await changeAssessment(database, config, staff.panelist, id, {
+			action: "draft",
+			commandId: randomUUID(),
+			draftRevision: 0,
+			content,
+		});
+		await changeEvidence(database, config, identity, id, {
+			action: "ask",
+			commandId: randomUUID(),
+			revision: 0,
+			text: "How did you test it?",
+			skillIds: [],
+		});
+		await changeEvidence(database, config, identity, id, {
+			action: "topic",
+			commandId: randomUUID(),
+			revision: 1,
+			text: "Explore performance at larger scales.",
+		});
+		const requestId = randomUUID();
+		await database.insert(interviewAssistanceRequest).values({
+			id: requestId,
+			roundId: id,
+			requester: identity.userId,
+			task: "feedback",
+			status: "ready",
+			generation: 1,
+			skillRevision: criteria?.skillRevision ?? 1,
+			fingerprint: "fixture",
+			model: "fixture",
+			promptRevision: 1,
+			deadline: new Date(Date.now() + 60_000),
+			finishedAt: new Date(),
+		});
+		await database.insert(interviewAssistanceProposal).values({
+			requestId,
+			value: {
+				kind: "missing",
+				text: "Untouched draft",
+				skillId: null,
+				askedId: null,
+				sources: [],
+			},
+		});
+		const submit = {
+			action: "submit",
+			attemptRevision: 1,
+			draftRevision: 1,
+		} as const;
+		await expect(
+			changeAssessment(database, config, staff.panelist, id, {
+				...submit,
+				commandId: randomUUID(),
+				evidence: { revision: 1, include: true },
+			}),
+		).rejects.toMatchObject({ body: { error: "evidence_changed" } });
+		await expect(
+			readEvidence(database, config, identity, id),
+		).resolves.toMatchObject({
+			revision: 2,
+			asked: [{ text: "How did you test it?" }],
+			selected: [{ content: { kind: "topic" } }],
+		});
+		expect(
+			await database
+				.select()
+				.from(approvedEvidence)
+				.where(eq(approvedEvidence.roundId, id)),
+		).toHaveLength(0);
+		expect(
+			await database
+				.select()
+				.from(interviewAssistanceProposal)
+				.where(eq(interviewAssistanceProposal.requestId, requestId)),
+		).toHaveLength(1);
+		const queue = new PgBoss({
+			connectionString: target.href,
+			schedule: false,
+			supervise: false,
+		});
+		const workerStarted = Promise.withResolvers<void>();
+		const finishProvider = Promise.withResolvers<void>();
+		const beforeMode = process.env.STUDIO_INTERVIEW_ASSISTANCE_MODE;
+		let running: Promise<void> | undefined;
+		let staleId: string;
+		let submitted: { id: string };
+		try {
+			process.env.STUDIO_INTERVIEW_ASSISTANCE_MODE = "fake";
+			await queue.start();
+			await queue.createQueue(
+				assistanceQueues.feedback,
+				assistanceQueueOptions,
+			);
+			const queued = await requestAssistance(
+				database,
+				queue,
+				config,
+				identity,
+				id,
+				{
+					task: "feedback",
+					commandId: randomUUID(),
+					askedIds: [],
+					evidenceIds: [],
+					segmentIds: [],
+				},
+			);
+			staleId = queued.id;
+			const [job] = await queue.fetch(assistanceQueues.feedback);
+			if (!job) throw new Error("Assistance job did not enqueue");
+			running = processAssistance(
+				database,
+				{ ...job, signal: AbortSignal.timeout(10_000) },
+				{
+					domains,
+					shutdown: AbortSignal.timeout(10_000),
+					model: "fixture",
+					provider: async () => {
+						workerStarted.resolve();
+						await finishProvider.promise;
+						return {
+							output: {
+								drafts: [
+									{
+										kind: "missing",
+										text: "Late draft",
+										skillId: null,
+										askedId: null,
+										sources: [],
+									},
+								],
+							},
+						};
+					},
+				},
+			);
+			await Promise.race([
+				workerStarted.promise,
+				running.then(() => {
+					throw new Error("Provider did not start");
+				}),
+			]);
+			submitted = await changeAssessment(database, config, staff.panelist, id, {
+				...submit,
+				commandId: randomUUID(),
+				evidence: { revision: 2, include: true },
+			});
+		} finally {
+			if (beforeMode === undefined)
+				delete process.env.STUDIO_INTERVIEW_ASSISTANCE_MODE;
+			else process.env.STUDIO_INTERVIEW_ASSISTANCE_MODE = beforeMode;
+			finishProvider.resolve();
+			try {
+				await running;
+			} finally {
+				await queue.stop();
+			}
+		}
+		expect(
+			await database
+				.select({
+					status: interviewAssistanceRequest.status,
+					session: interviewAssistanceRequest.sessionId,
+				})
+				.from(interviewAssistanceRequest)
+				.where(eq(interviewAssistanceRequest.id, staleId)),
+		).toEqual([{ status: "stale", session: null }]);
+		expect(
+			await database
+				.select()
+				.from(interviewAssistanceProposal)
+				.where(eq(interviewAssistanceProposal.requestId, staleId)),
+		).toHaveLength(0);
+
+		expect(
+			await database
+				.select()
+				.from(askedQuestion)
+				.where(eq(askedQuestion.roundId, id)),
+		).toHaveLength(0);
+		expect(
+			await database
+				.select()
+				.from(interviewAssistanceProposal)
+				.where(eq(interviewAssistanceProposal.requestId, requestId)),
+		).toHaveLength(0);
+		expect(
+			await database
+				.select()
+				.from(interviewCaptureContent)
+				.where(eq(interviewCaptureContent.roundId, id)),
+		).toMatchObject([{ generation: 2, closedAt: expect.any(Date) }]);
+		const before = await getHrAssessment(database, config, staff.hr, id);
+		expect(before.submitted.approvedEvidence).toMatchObject([
+			{
+				content: {
+					kind: "topic",
+					text: "Explore performance at larger scales.",
+				},
+			},
+		]);
+		await database
+			.update(interviewAssessmentVersion)
+			.set({ contentExpiresAt: sql`clock_timestamp() - interval '1 second'` })
+			.where(eq(interviewAssessmentVersion.id, submitted.id));
+		const after = await getHrAssessment(
+			database,
+			config,
+			staff.hr,
+			id,
+			before.revisionTag,
+		);
+		expect(after).toMatchObject({
+			submitted: {
+				id: submitted.id,
+				expired: true,
+				decision: "pass",
+				ratings: [],
+			},
+		});
+		expect(after?.submitted.approvedEvidence).toBeUndefined();
+		await sweepCaptureRetention(database);
+		expect(
+			await database
+				.select()
+				.from(approvedEvidence)
+				.where(eq(approvedEvidence.roundId, id)),
+		).toHaveLength(0);
+		await expect(
+			getAssessmentVersion(
+				database,
+				config,
+				staff.director,
+				"director",
+				id,
+				submitted.id,
+			),
+		).resolves.toMatchObject({
+			submitted: {
+				id: submitted.id,
+				expired: true,
+				decision: "pass",
+				ratings: [],
+			},
+		});
+	});
 
 	test("reports one current outcome and preserves the exact submitted evidence across an HR review", async () => {
 		const driveId = randomUUID();

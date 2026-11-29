@@ -75,7 +75,7 @@ function FilePicker({
 				<div
 					id="resume-dropzone"
 					className={cn(
-						"flex min-h-48 flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-input bg-muted/35 px-4 py-5 text-center transition-colors",
+						"flex min-h-44 flex-1 flex-col items-start justify-center gap-3 rounded-lg border border-dashed border-input bg-muted/55 px-4 py-5 text-left transition-colors sm:px-5",
 						dragging && "border-primary bg-accent",
 					)}
 					onDragEnter={(event) => {
@@ -101,10 +101,13 @@ function FilePicker({
 						if (files.length) uploads.add(files, kind);
 					}}
 				>
-					<span className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-accent-foreground">
+					<span className="grid size-11 shrink-0 place-items-center rounded-lg bg-card text-muted-foreground">
 						<CloudUpload className="size-5" aria-hidden="true" />
 					</span>
-					<p aria-live="polite" className="text-base font-semibold">
+					<p
+						aria-live="polite"
+						className="text-lg font-semibold tracking-tight"
+					>
 						{dragging ? "Release to upload" : "Drag and drop resumes"}
 					</p>
 					<Button
@@ -381,13 +384,14 @@ export const Intake = memo(function Intake({
 						`${intake.jdRevision}:${jd?.id ?? ""}:${jd?.parseState ?? ""}`
 					}
 					onDirty={onDirty}
-					onSaved={(updated) =>
+					onSaved={(updated) => {
 						setIntake((current) =>
 							!current || updated.jdRevision >= current.jdRevision
 								? updated
 								: current,
-						)
-					}
+						);
+						onOverviewChange();
+					}}
 					source={
 						<>
 							{intake && (
@@ -410,19 +414,23 @@ export const Intake = memo(function Intake({
 				/>
 				<Card
 					id="resume-intake"
+					tabIndex={-1}
 					size="sm"
-					className="min-w-0 scroll-mt-6 gap-3"
+					className="min-w-0 scroll-mt-6 gap-4"
 				>
-					<CardHeader>
+					<CardHeader className="gap-2 border-b">
 						<CardTitle>
-							<h2 className="flex items-center gap-2">
+							<h2 className="flex items-center gap-2 text-xl leading-tight font-semibold tracking-tight">
 								<Files
-									className="size-4 shrink-0 text-muted-foreground"
+									className="size-5 shrink-0 text-primary"
 									aria-hidden="true"
 								/>
 								Resume intake
 							</h2>
 						</CardTitle>
+						<p className="mt-1 text-sm text-muted-foreground">
+							Each resume creates a draft in the candidate review queue.
+						</p>
 					</CardHeader>
 					<CardContent className="flex flex-1 flex-col">
 						{intake ? (

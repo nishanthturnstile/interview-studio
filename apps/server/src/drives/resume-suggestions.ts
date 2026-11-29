@@ -302,7 +302,11 @@ function isApproximate(value: string) {
 	);
 }
 
-function suggestedYears(rawLines: string[], ambiguous: Set<ResumeField>) {
+function suggestedYears(
+	rawLines: string[],
+	ambiguous: Set<ResumeField>,
+	strict = false,
+) {
 	const lines = rawLines.map(normalizeExperience);
 	const totals = new Set<number>();
 	const labelled = new Set<number>();
@@ -344,6 +348,10 @@ function suggestedYears(rawLines: string[], ambiguous: Set<ResumeField>) {
 		}
 	}
 	if (
+		(strict &&
+			(uncertainLabel ||
+				uncertainProse ||
+				new Set([...totals, ...labelled, ...descriptions]).size > 1)) ||
 		uncertainTotal ||
 		(!totals.size && uncertainLabel) ||
 		(!totals.size && !labelled.size && uncertainProse)
@@ -356,6 +364,10 @@ function suggestedYears(rawLines: string[], ambiguous: Set<ResumeField>) {
 		"years",
 		ambiguous,
 	);
+}
+
+export function explicitResumeYears(text: string) {
+	return suggestedYears(usableLines(text), new Set(), true) ?? null;
 }
 
 const suggestionFields = candidateFieldsSchema.partial();

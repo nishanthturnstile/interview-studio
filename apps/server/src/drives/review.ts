@@ -13,6 +13,8 @@ import {
 	interviewRound,
 } from "../interviews/schema.ts";
 import { openFeedbackReview } from "../interviews/workflow.ts";
+import { retirePreparation } from "../preparation/retire.ts";
+import { preparationRequest } from "../preparation/schema.ts";
 import { DriveProblem } from "./errors.ts";
 import { candidateView, type Database, skillSet } from "./queries.ts";
 import { driveCandidate, driveSkills } from "./schema.ts";
@@ -150,6 +152,15 @@ export async function changeCandidate(
 					and(eq(driveCandidate.id, id), eq(driveCandidate.driveId, driveId)),
 				)
 				.returning();
+			if (next.reviewState) {
+				await retirePreparation(
+					tx,
+					and(
+						eq(preparationRequest.task, "profile"),
+						eq(preparationRequest.scopeId, id),
+					),
+				);
+			}
 			return candidateView(updated);
 		});
 	} catch (error) {

@@ -35,7 +35,10 @@ export function AssessmentVersionCard({
 			{request.error && <InterviewAlert error={request.error} />}
 			{detail ? (
 				<>
-					<SubmittedScorecard {...detail} />
+					<SubmittedScorecard
+						{...detail}
+						evidencePath={`${path}/versions/${versionId}`}
+					/>
 					{detail.l1Handoff && (
 						<details className="space-y-2 rounded-md border p-3">
 							<summary className="cursor-pointer font-medium">

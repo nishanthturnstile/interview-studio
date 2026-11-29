@@ -240,6 +240,8 @@ export const interviewAssessmentVersion = pgTable(
 			.notNull()
 			.references(() => user.id),
 		submittedAt: when("submitted_at").notNull(),
+		contentExpiresAt: when("content_expires_at"),
+		contentExpiredAt: when("content_expired_at"),
 	},
 	(t) => [
 		unique("interview_assessment_version_number").on(t.roundId, t.version),

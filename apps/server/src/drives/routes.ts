@@ -21,6 +21,8 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { PgBoss } from "pg-boss";
 import { z } from "zod";
+import { hrPreparationRoutes } from "../preparation/hr-routes.ts";
+import { retireJobDescriptionPreparation } from "../preparation/retire.ts";
 import { DriveProblem } from "./errors.ts";
 import {
 	candidateColumns,
@@ -129,7 +131,11 @@ export async function createDrive(
 	});
 }
 
-export function driveRoutes(database: Database, boss: PgBoss) {
+export function driveRoutes(
+	database: Database,
+	boss: PgBoss,
+	domains: ReadonlySet<string>,
+) {
 	const routes = new Hono<{ Variables: { staff: StaffIdentity } }>();
 	const upload = createUploadHandler(database, boss);
 	const prefix = "/api/staff/drives";
@@ -144,6 +150,8 @@ export function driveRoutes(database: Database, boss: PgBoss) {
 		}
 		await next();
 	});
+
+	routes.route("/", hrPreparationRoutes(database, boss, domains));
 
 	routes.get("/", async (c) => {
 		const { after, limit = 20 } = read(paging, c.req.query());
@@ -233,6 +241,7 @@ export function driveRoutes(database: Database, boss: PgBoss) {
 				.returning({ id: drive.id });
 			const current = await getJobDescription(tx, id);
 			if (!saved) throw new DriveProblem(409, "revision_conflict", { current });
+			await retireJobDescriptionPreparation(tx, id);
 			return current;
 		});
 		return c.json(result);

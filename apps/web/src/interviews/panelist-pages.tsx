@@ -10,6 +10,10 @@ import {
 	CalendarDays,
 	ChevronLeft,
 	ChevronRight,
+	ClipboardList,
+	Code2,
+	ListChecks,
+	MessageSquareText,
 	UserRoundCheck,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -21,6 +25,7 @@ import {
 	useInterviewResource,
 } from "./api";
 import { PanelistAssessment } from "./assessment";
+import { CapturePanel } from "./capture-panel";
 import {
 	AttendanceSummary,
 	experienceLabel,
@@ -242,6 +247,7 @@ export function PanelistRound() {
 	const allowed = canViewAssignedInterviews(role);
 	const path = `/staff/my-interviews/${roundId}`;
 	const [refresh, setRefresh] = useState(0);
+	const [evidenceJump, setEvidenceJump] = useState(0);
 	const request = useInterviewPoll(
 		allowed ? path : null,
 		assignedInterviewSchema,
@@ -258,10 +264,21 @@ export function PanelistRound() {
 		if (workspaceEnded || workspaceDenied) setRefresh((value) => value + 1);
 	}, [workspaceEnded, workspaceDenied]);
 	const hash = useLocation({ select: (location) => location.hash });
+	function openEvidence() {
+		const evidenceAnchor = `interview-evidence-${roundId}`;
+		const target = document.getElementById(evidenceAnchor);
+		if (!(target instanceof HTMLDetailsElement))
+			jumpTo(target ? evidenceAnchor : "assessment");
+		setEvidenceJump((value) => value + 1);
+	}
 	const assessmentAnchor = useRef<HTMLElement>(null);
-	const showAssessment = Boolean(
-		round && (round.state !== "scheduled" || round.level === "l2"),
-	);
+	const showAssessment = Boolean(round);
+	const live = round?.state === "active";
+	function jumpTo(id: string) {
+		const target = document.getElementById(id);
+		target?.focus({ preventScroll: true });
+		target?.scrollIntoView({ block: "start" });
+	}
 	useEffect(() => {
 		if (hash !== "assessment" || !showAssessment) return;
 		assessmentAnchor.current?.focus({ preventScroll: true });
@@ -289,7 +306,7 @@ export function PanelistRound() {
 		}
 	}
 	return (
-		<section className="@container/round mx-auto flex w-full max-w-[86rem] min-w-0 flex-col gap-6 px-4 py-5 sm:px-8 sm:py-7">
+		<section className="@container/round mx-auto flex w-full max-w-[86rem] min-w-0 flex-col gap-5 px-4 py-5 sm:gap-6 sm:px-8 sm:py-7">
 			<Link
 				to="/staff/my-interviews"
 				className={buttonVariants({
@@ -314,10 +331,10 @@ export function PanelistRound() {
 				)
 			) : (
 				<>
-					<header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
+					<header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4 border-b border-border pb-5">
 						<div className="min-w-0 space-y-2 [overflow-wrap:anywhere]">
 							<div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-								<h1 className="min-w-0 text-3xl leading-tight font-bold tracking-tight sm:text-4xl">
+								<h1 className="min-w-0 text-3xl leading-tight font-bold tracking-[-0.035em] sm:text-[2.625rem]">
 									{round.candidate.name}
 								</h1>
 								<div role="status">
@@ -347,62 +364,158 @@ export function PanelistRound() {
 							/>
 						)}
 					</header>
-					<div className="grid divide-y rounded-xl border bg-card @min-[47rem]/round:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_minmax(0,0.85fr)] @min-[47rem]/round:divide-x @min-[47rem]/round:divide-y-0">
-						<section className="min-w-0 space-y-2 px-4 py-3.5 sm:px-5">
-							<h2 className={detailLabel}>
-								<CalendarDays className="size-4" aria-hidden="true" />
-								Interview details
-							</h2>
-							<div className="text-sm tabular-nums [overflow-wrap:anywhere]">
-								<p className="font-medium">
-									{scheduleLabel(round.start, round.end, round.timeZone)}
-								</p>
-								<p className="mt-0.5 text-muted-foreground">
-									{round.duration} minutes
-								</p>
-							</div>
-						</section>
-						<section className="min-w-0 space-y-2 px-4 py-3.5 sm:px-5">
-							<h2 className={detailLabel}>
-								<UserRoundCheck className="size-4" aria-hidden="true" />
-								Attendance
-							</h2>
-							<div className="flex flex-col items-start gap-3 [overflow-wrap:anywhere]">
-								<div role="status">
-									<AttendanceSummary round={round} />
-								</div>
-								{request?.error !== undefined && (
-									<InterviewAlert error={request.error} />
-								)}
-								{error !== undefined && !confirming && (
-									<InterviewAlert error={error} />
-								)}
-								{round.state === "scheduled" && (
-									<Button
-										disabled={
-											busy ||
-											!round.attendance.connected ||
-											request?.error !== undefined
-										}
-										onClick={() => void change("start")}
-									>
-										{busy ? "Starting…" : "Start interview"}
-									</Button>
-								)}
-							</div>
-						</section>
-						<section className="flex min-w-0 flex-col gap-2 px-4 py-3.5 sm:px-5">
-							<h2 className={detailLabel}>Meeting</h2>
-							<MeetingDetails meeting={round.meeting} />
-						</section>
-					</div>
-					{workspace.client && (
-						<WorkspaceTools
-							client={workspace.client}
-							view={workspace.view}
-							candidate={false}
-						/>
+					{(workspace.client ||
+						live ||
+						round.state === "awaiting_feedback" ||
+						round.state === "feedback_submitted") && (
+						<nav
+							aria-label="Interview sections"
+							className="flex min-w-0 flex-wrap gap-1"
+						>
+							{workspace.client && (
+								<Button
+									type="button"
+									variant={live ? "secondary" : "ghost"}
+									size="sm"
+									onClick={() => jumpTo("interview-workspace")}
+								>
+									<Code2 data-icon="inline-start" /> Workspace
+								</Button>
+							)}
+							{live && (
+								<Button
+									type="button"
+									variant="ghost"
+									size="sm"
+									onClick={() =>
+										jumpTo(
+											document.getElementById("interview-questions")
+												? "interview-questions"
+												: "assessment",
+										)
+									}
+								>
+									<ListChecks data-icon="inline-start" /> Questions
+								</Button>
+							)}
+							{(live || round.state === "awaiting_feedback") && (
+								<Button
+									type="button"
+									variant="ghost"
+									size="sm"
+									onClick={openEvidence}
+								>
+									<MessageSquareText data-icon="inline-start" /> Evidence and AI
+								</Button>
+							)}
+							{(live ||
+								round.state === "awaiting_feedback" ||
+								round.state === "feedback_submitted") && (
+								<Button
+									type="button"
+									variant={live ? "ghost" : "secondary"}
+									size="sm"
+									onClick={() =>
+										jumpTo(
+											document.getElementById("scorecard-editor")
+												? "scorecard-editor"
+												: "assessment",
+										)
+									}
+								>
+									<ClipboardList data-icon="inline-start" /> Feedback
+								</Button>
+							)}
+						</nav>
 					)}
+					<div
+						className={
+							live && workspace.client
+								? "grid min-w-0 items-start gap-4 @min-[58rem]/round:grid-cols-[minmax(0,1fr)_minmax(0,17rem)] sm:gap-5"
+								: "flex min-w-0 flex-col gap-4"
+						}
+					>
+						<aside
+							aria-label="Session details"
+							className={
+								live && workspace.client
+									? "min-w-0 overflow-hidden rounded-xl border bg-card @min-[58rem]/round:col-start-2 @min-[58rem]/round:row-start-1"
+									: "min-w-0 rounded-xl border bg-card"
+							}
+						>
+							<div
+								className={
+									live && workspace.client
+										? "grid divide-y @min-[38rem]/round:grid-cols-3 @min-[38rem]/round:divide-x @min-[38rem]/round:divide-y-0 @min-[58rem]/round:grid-cols-1 @min-[58rem]/round:divide-x-0 @min-[58rem]/round:divide-y"
+										: "grid divide-y @min-[38rem]/round:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_minmax(0,0.85fr)] @min-[38rem]/round:divide-x @min-[38rem]/round:divide-y-0"
+								}
+							>
+								<section className="min-w-0 space-y-1.5 px-4 py-3.5">
+									<h2 className={detailLabel}>
+										<CalendarDays className="size-4" aria-hidden="true" />
+										Interview details
+									</h2>
+									<div className="text-sm tabular-nums [overflow-wrap:anywhere]">
+										<p className="font-medium">
+											{scheduleLabel(round.start, round.end, round.timeZone)}
+										</p>
+										<p className="mt-0.5 text-muted-foreground">
+											{round.duration} minutes
+										</p>
+									</div>
+								</section>
+								<section className="min-w-0 space-y-1.5 px-4 py-3.5">
+									<h2 className={detailLabel}>
+										<UserRoundCheck className="size-4" aria-hidden="true" />
+										Attendance
+									</h2>
+									<div className="flex flex-col items-start gap-3 [overflow-wrap:anywhere]">
+										<div role="status">
+											<AttendanceSummary round={round} />
+										</div>
+										{request?.error !== undefined && (
+											<InterviewAlert error={request.error} />
+										)}
+										{error !== undefined && !confirming && (
+											<InterviewAlert error={error} />
+										)}
+										{round.state === "scheduled" && (
+											<Button
+												disabled={
+													busy ||
+													!round.attendance.connected ||
+													request?.error !== undefined
+												}
+												onClick={() => void change("start")}
+											>
+												{busy ? "Starting…" : "Start interview"}
+											</Button>
+										)}
+									</div>
+								</section>
+								<section className="flex min-w-0 flex-col gap-1.5 px-4 py-3.5">
+									<h2 className={detailLabel}>Meeting</h2>
+									<MeetingDetails meeting={round.meeting} />
+								</section>
+							</div>
+							{live && !workspaceDenied && (
+								<CapturePanel key={roundId} path={path} panelist compact />
+							)}
+						</aside>
+						{workspace.client && (
+							<div
+								id="interview-workspace"
+								tabIndex={-1}
+								className="min-w-0 scroll-mt-6 @min-[58rem]/round:col-start-1 @min-[58rem]/round:row-start-1"
+							>
+								<WorkspaceTools
+									client={workspace.client}
+									view={workspace.view}
+									candidate={false}
+								/>
+							</div>
+						)}
+					</div>
 					{showAssessment && (
 						<section
 							id="assessment"
@@ -427,6 +540,7 @@ export function PanelistRound() {
 								roundId={round.id}
 								staffId={staffId}
 								level={round.level}
+								evidenceJump={evidenceJump}
 								scheduled={round.state === "scheduled"}
 								attemptRevision={round.revision}
 								onSubmitted={() => setRefresh((value) => value + 1)}

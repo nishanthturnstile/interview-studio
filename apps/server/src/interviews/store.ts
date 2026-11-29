@@ -10,6 +10,7 @@ import {
 } from "@studio/contracts";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
+import { stopRoundCapture } from "../capture/fence.ts";
 import type { db } from "../database.ts";
 import { driveCandidate } from "../drives/schema.ts";
 import { user } from "../staff/auth-schema.ts";
@@ -200,7 +201,9 @@ export async function revokeAdmission(
 	tx: Transaction,
 	roundId: string,
 	now: Date,
+	terminal = false,
 ) {
+	await stopRoundCapture(tx, roundId, terminal);
 	const [invitation] = await tx
 		.update(interviewInvitation)
 		.set({ revokedAt: now })

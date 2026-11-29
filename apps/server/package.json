@@ -6,11 +6,13 @@
 		"db:generate": "drizzle-kit generate"
 	},
 	"dependencies": {
+		"@ai-sdk/openai": "4.0.123",
 		"@aws-sdk/client-s3": "3.1177.0",
 		"@better-auth/drizzle-adapter": "1.7.28",
 		"@hono/node-server": "2.1.11",
 		"@studio/contracts": "workspace:*",
 		"@xmldom/xmldom": "0.8.15",
+		"ai": "7.0.181",
 		"better-auth": "1.7.28",
 		"drizzle-orm": "0.45.4",
 		"hono": "4.13.22",

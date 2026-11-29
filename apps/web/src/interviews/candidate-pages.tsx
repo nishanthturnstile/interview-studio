@@ -12,7 +12,10 @@ import { getRouteApi, Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import {
 	ArrowLeft,
+	CalendarDays,
+	Check,
 	CircleCheck,
+	CircleDot,
 	Clock3,
 	Mail,
 	PanelsTopLeft,
@@ -31,12 +34,6 @@ import { ThemeButton } from "@/components/theme-button";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-} from "@/components/ui/card";
-import {
 	Field,
 	FieldDescription,
 	FieldGroup,
@@ -49,7 +46,13 @@ import {
 	useInterviewPoll,
 } from "./api";
 import { isTransientWorkspaceError } from "./artifact-queue";
-import { InterviewAlert, InterviewLoading, ScheduleCard } from "./display";
+import { CapturePanel } from "./capture-panel";
+import {
+	InterviewAlert,
+	InterviewLoading,
+	MeetingDetails,
+	scheduleLabel,
+} from "./display";
 import { EndInterviewDialog } from "./end-dialog";
 import {
 	forgetInvitationFragment,
@@ -69,9 +72,9 @@ function CandidateShell({
 	return (
 		<>
 			<header className="border-b bg-card">
-				<div className="mx-auto flex min-h-16 max-w-5xl items-center justify-between gap-4 px-4 sm:px-8">
-					<span className="flex items-center gap-2 font-bold tracking-tight">
-						<span className="grid size-8 place-items-center rounded-md bg-accent text-accent-foreground">
+				<div className="mx-auto flex min-h-16 max-w-[86rem] items-center justify-between gap-4 px-4 sm:px-8">
+					<span className="flex items-center gap-2 font-semibold tracking-tight">
+						<span className="grid size-8 place-items-center rounded-lg bg-accent text-accent-foreground">
 							<PanelsTopLeft className="size-4" aria-hidden="true" />
 						</span>
 						Interview Studio
@@ -81,13 +84,59 @@ function CandidateShell({
 			</header>
 			<main
 				className={cn(
-					"mx-auto flex w-full flex-col gap-4 px-4 sm:px-8",
-					wide ? "max-w-5xl py-5 sm:py-8" : "max-w-xl py-10 sm:py-16",
+					"mx-auto flex w-full min-w-0 flex-col gap-6 px-4 py-6 sm:px-8 sm:py-9",
+					wide ? "max-w-[86rem]" : "max-w-[49rem]",
 				)}
 			>
 				{children}
 			</main>
 		</>
+	);
+}
+
+const entrySteps = [
+	"Verify email",
+	"Confirm details",
+	"Join interview",
+] as const;
+
+function CandidateSteps({ step }: { step: number }) {
+	return (
+		<ol
+			aria-label="Interview check-in"
+			className="grid grid-cols-3 gap-x-2 border-b pb-3 text-xs leading-snug sm:gap-x-4 sm:text-sm"
+		>
+			{entrySteps.map((label, index) => (
+				<li
+					key={label}
+					aria-current={step === index ? "step" : undefined}
+					className={cn(
+						"flex min-w-0 items-start gap-1.5 sm:gap-2",
+						step === index
+							? "font-semibold text-info-foreground"
+							: "text-muted-foreground",
+					)}
+				>
+					{index < step ? (
+						<Check
+							className="size-3.5 shrink-0 text-success-foreground sm:size-4"
+							aria-hidden="true"
+						/>
+					) : index === step ? (
+						<CircleDot
+							className="size-3.5 shrink-0 sm:size-4"
+							aria-hidden="true"
+						/>
+					) : (
+						<span
+							className="mt-0.5 size-3 shrink-0 rounded-full border border-input sm:size-3.5"
+							aria-hidden="true"
+						/>
+					)}
+					<span>{label}</span>
+				</li>
+			))}
+		</ol>
 	);
 }
 
@@ -97,38 +146,82 @@ function CandidateCard({
 	children,
 	icon: Icon = Video,
 	focusTitle = false,
+	step,
 }: {
 	title: string;
 	description: string;
 	children?: ReactNode;
 	icon?: typeof Video;
 	focusTitle?: boolean;
+	step?: number;
 }) {
 	const heading = useRef<HTMLHeadingElement>(null);
+	const headingId = useId();
 	useEffect(() => {
 		if (focusTitle) heading.current?.focus();
 	}, [focusTitle]);
 	return (
-		<Card>
-			<CardHeader className="gap-3">
-				<div className="grid size-10 place-items-center rounded-md bg-accent text-accent-foreground">
-					<Icon className="size-5" aria-hidden="true" />
+		<section
+			aria-labelledby={headingId}
+			className="min-w-0 rounded-2xl border bg-card px-5 py-5 sm:px-9 sm:py-8"
+		>
+			{step !== undefined && <CandidateSteps step={step} />}
+			<div
+				className={cn(
+					"mt-5 flex flex-col gap-4 sm:gap-5",
+					step === undefined && "mt-0",
+				)}
+			>
+				<Icon
+					className={cn(
+						"size-7 shrink-0",
+						step === undefined ? "text-primary" : "text-info-foreground",
+					)}
+					aria-hidden="true"
+				/>
+				<div className="space-y-2">
+					<h1
+						id={headingId}
+						ref={heading}
+						tabIndex={focusTitle ? -1 : undefined}
+						className="text-2xl font-semibold tracking-tight sm:text-3xl"
+					>
+						{title}
+					</h1>
+					<p className="max-w-[56ch] text-sm leading-relaxed text-muted-foreground sm:text-base">
+						{description}
+					</p>
 				</div>
-				<h1
-					ref={heading}
-					tabIndex={focusTitle ? -1 : undefined}
-					className="text-2xl font-bold tracking-tight sm:text-3xl"
-				>
-					{title}
-				</h1>
-				<CardDescription className="max-w-[45ch] text-sm leading-relaxed sm:text-base">
-					{description}
-				</CardDescription>
-			</CardHeader>
+			</div>
 			{children && (
-				<CardContent className="flex flex-col gap-4">{children}</CardContent>
+				<div className="mt-6 flex min-w-0 flex-col gap-4 sm:mt-7">
+					{children}
+				</div>
 			)}
-		</Card>
+		</section>
+	);
+}
+
+function CandidateMeeting({ round }: { round: CandidateInterview }) {
+	const titleId = useId();
+	return (
+		<section aria-labelledby={titleId} className="flex min-w-0 flex-col gap-3">
+			<div className="space-y-2">
+				<h2 id={titleId} className="text-base font-semibold">
+					{round.level.toUpperCase()} interview
+				</h2>
+				<div className="flex items-start gap-2.5 text-sm text-muted-foreground">
+					<CalendarDays className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+					<div className="min-w-0 space-y-1">
+						<p className="wrap-anywhere tabular-nums">
+							{scheduleLabel(round.start, round.end, round.timeZone)}
+						</p>
+						<p>{round.duration} minutes</p>
+					</div>
+				</div>
+			</div>
+			<MeetingDetails meeting={round.meeting} />
+		</section>
 	);
 }
 
@@ -156,7 +249,8 @@ export function JoinInterview() {
 			) : (
 				<CandidateCard
 					title="Join an interview"
-					description="Candidates can verify their invited email here. Staff can sign in with their work account."
+					step={0}
+					description="Use the email address on your invitation to check in."
 				>
 					<div className="flex flex-col gap-2 sm:flex-row">
 						<Button onClick={() => setJoining(true)} disabled={!secret}>
@@ -264,6 +358,7 @@ function MailboxForm({
 	return (
 		<CandidateCard
 			title={challenge ? "Enter your email code" : "Verify your email"}
+			step={0}
 			description={
 				challenge
 					? "Enter the six-digit code sent to your invited email address."
@@ -393,6 +488,7 @@ function ProfileForm({
 	return (
 		<CandidateCard
 			title="Confirm your details"
+			step={1}
 			description="Check your name and experience before you enter the waiting room."
 			icon={CircleCheck}
 		>
@@ -461,6 +557,7 @@ function CandidateAttempt({ roundId }: { roundId: string }) {
 	}>();
 	const [refresh, setRefresh] = useState(0);
 	const prepareGeneration = useRef(0);
+	const liveHeading = useRef<HTMLHeadingElement>(null);
 	const workspaceStarted = useRef(false);
 	const path = `/interviews/rounds/${roundId}`;
 	const resource = useInterviewPoll(
@@ -478,6 +575,9 @@ function CandidateAttempt({ roundId }: { roundId: string }) {
 	const workspace = useWorkspace(
 		workspaceStarted.current && !finished ? path : null,
 	);
+	useEffect(() => {
+		if (active) liveHeading.current?.focus({ preventScroll: true });
+	}, [active]);
 
 	function openEnd(open: boolean) {
 		setConfirming(open);
@@ -582,90 +682,120 @@ function CandidateAttempt({ roundId }: { roundId: string }) {
 					round={round}
 					onConfirmed={() => setRefresh((value) => value + 1)}
 				/>
-			) : (
+			) : active ? (
 				<>
-					<CandidateCard
-						title={
-							round.state === "active"
-								? "Interview in progress"
-								: "You’re in the waiting room"
-						}
-						description={
-							round.state === "active"
-								? "Your panelist has started the interview. Use the meeting details below to join them."
-								: "Keep this tab open. Your panelist will see that you’ve arrived and can start the round."
-						}
-						icon={round.state === "active" ? Video : Clock3}
-					>
-						<div role="status">
-							<Badge variant={round.state === "active" ? "success" : "info"}>
-								{round.state === "active" ? "Active" : "Waiting for panelist"}
-							</Badge>
-						</div>
-						{resource?.error !== undefined && (
-							<InterviewAlert error={resource.error} />
-						)}
-						{active && (
-							<div>
-								<EndInterviewDialog
-									open={confirming}
-									setOpen={openEnd}
-									pending={busy}
-									preparing={preparing}
-									ready={Boolean(endCommand)}
-									triggerDisabled={!workspace.client}
-									error={
-										commandError instanceof WorkspaceFlushError
-											? commandError.problem
-											: commandError
-									}
-									onRetryPrepare={() => void prepareEnd()}
-									actions={
-										commandError instanceof WorkspaceFlushError && (
-											<Button
-												variant="outline"
-												onClick={() => {
-													setKind(commandError.kind);
-													setReviewUnfinished(commandError.kind === "board");
-													openEnd(false);
-													requestAnimationFrame(() => {
-														document
-															.querySelector<HTMLElement>(
-																'[data-interview-workspace] [role="tab"][aria-selected="true"]',
-															)
-															?.focus();
-													});
-												}}
-											>
-												Review {artifactLabel[commandError.kind]}
-											</Button>
-										)
-									}
-									onEnd={() => void end()}
-									candidate
-								/>
+					<header className="flex flex-wrap items-start justify-between gap-4 border-b pb-4 sm:pb-5">
+						<div className="min-w-0 space-y-2">
+							<div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+								<h1
+									ref={liveHeading}
+									tabIndex={-1}
+									className="text-2xl font-semibold tracking-tight outline-none sm:text-[2rem]"
+								>
+									Interview in progress
+								</h1>
+								<Badge variant="success">Active</Badge>
 							</div>
-						)}
-					</CandidateCard>
-					{active && workspace.client && (
-						<WorkspaceTools
-							client={workspace.client}
-							view={workspace.view}
+							<p className="max-w-[61ch] text-sm text-muted-foreground sm:text-base">
+								Use the meeting details to join your panelist. Keep Studio open
+								for shared work.
+							</p>
+						</div>
+						<EndInterviewDialog
+							open={confirming}
+							setOpen={openEnd}
+							pending={busy}
+							preparing={preparing}
+							ready={Boolean(endCommand)}
+							triggerDisabled={!workspace.client}
+							error={
+								commandError instanceof WorkspaceFlushError
+									? commandError.problem
+									: commandError
+							}
+							onRetryPrepare={() => void prepareEnd()}
+							actions={
+								commandError instanceof WorkspaceFlushError && (
+									<Button
+										variant="outline"
+										onClick={() => {
+											setKind(commandError.kind);
+											setReviewUnfinished(commandError.kind === "board");
+											openEnd(false);
+											requestAnimationFrame(() => {
+												document
+													.querySelector<HTMLElement>(
+														'[data-interview-workspace] [role="tab"][aria-selected="true"]',
+													)
+													?.focus();
+											});
+										}}
+									>
+										Review {artifactLabel[commandError.kind]}
+									</Button>
+								)
+							}
+							onEnd={() => void end()}
 							candidate
-							frozen={confirming}
-							kind={kind}
-							onKindChange={(kind) => {
-								setKind(kind);
-								setReviewUnfinished(false);
-							}}
-							reviewUnfinished={reviewUnfinished}
 						/>
+					</header>
+					{resource?.error !== undefined && (
+						<InterviewAlert error={resource.error} />
 					)}
-					<ScheduleCard
-						round={round}
-						title={`${round.level.toUpperCase()} interview`}
-					/>
+					<div className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(16.5rem,19rem)]">
+						<aside
+							aria-label="Interview session"
+							className="min-w-0 self-start overflow-hidden rounded-xl border bg-card lg:col-start-2 lg:row-start-1"
+						>
+							<div className="px-4 py-4">
+								<CandidateMeeting round={round} />
+							</div>
+							<CapturePanel key={roundId} path={path} compact />
+						</aside>
+						<div className="min-w-0 lg:col-start-1 lg:row-start-1">
+							{workspace.client ? (
+								<WorkspaceTools
+									client={workspace.client}
+									view={workspace.view}
+									candidate
+									frozen={confirming}
+									kind={kind}
+									onKindChange={(kind) => {
+										setKind(kind);
+										setReviewUnfinished(false);
+									}}
+									reviewUnfinished={reviewUnfinished}
+								/>
+							) : (
+								<InterviewLoading />
+							)}
+						</div>
+					</div>
 				</>
+			) : (
+				<CandidateCard
+					title="You’re in the waiting room"
+					description="Keep this tab open. Your panelist will see that you’ve arrived and can start the round."
+					icon={Clock3}
+					step={2}
+				>
+					<div
+						className="flex min-w-0 items-center gap-2 text-sm font-medium text-info-foreground"
+						role="status"
+					>
+						<span
+							className="size-2 shrink-0 rounded-full bg-info-foreground"
+							aria-hidden="true"
+						/>
+						Waiting for panelist
+					</div>
+					{resource?.error !== undefined && (
+						<InterviewAlert error={resource.error} />
+					)}
+					<div className="border-t pt-4">
+						<CandidateMeeting round={round} />
+					</div>
+				</CandidateCard>
 			)}
 		</CandidateShell>
 	);

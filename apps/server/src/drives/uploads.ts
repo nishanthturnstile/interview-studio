@@ -14,6 +14,7 @@ import { and, count, eq, inArray, or, sql } from "drizzle-orm";
 import { fromDrizzle, type PgBoss } from "pg-boss";
 import { intakeQueue } from "../jobs.ts";
 import { errorClass, logger } from "../logger.ts";
+import { retireJobDescriptionPreparation } from "../preparation/retire.ts";
 import { s3, storage } from "../storage.ts";
 import { inspectDocx, ParseLimit } from "./archive.ts";
 import { DriveProblem } from "./errors.ts";
@@ -271,6 +272,7 @@ async function publish(
 					updatedAt: sql`clock_timestamp()`,
 				})
 				.where(eq(drive.id, document.driveId));
+			await retireJobDescriptionPreparation(tx, document.driveId);
 			if (current.activeJdId) {
 				await tx
 					.update(driveDocument)

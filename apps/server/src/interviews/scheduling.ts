@@ -7,6 +7,7 @@ import {
 } from "@studio/contracts";
 import { and, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { drive } from "../drives/schema.ts";
+import { retireRoundPreparation } from "../preparation/retire.ts";
 import {
 	lockStaffSession,
 	requireStaffSession,
@@ -50,6 +51,7 @@ import {
 	readEligibleCandidacy,
 	requireNoPendingReview,
 	requireWorkflowRevision,
+	unresolved,
 } from "./workflow.ts";
 import { notifyWorkspace } from "./workspace-signals.ts";
 
@@ -306,6 +308,7 @@ export async function closeRound(
 	round: RoundRow,
 	now: Date,
 ) {
+	await revokeAdmission(tx, round.id, now);
 	await tx
 		.update(interviewRound)
 		.set({
@@ -314,7 +317,7 @@ export async function closeRound(
 			revision: round.revision + 1,
 		})
 		.where(eq(interviewRound.id, round.id));
-	await revokeAdmission(tx, round.id, now);
+	await retireRoundPreparation(tx, round.id, true);
 	await recordEvent(tx, actor, round, "end", round.revision + 1, round.id);
 }
 
@@ -458,6 +461,12 @@ export function changeRound(
 				.update(interviewRound)
 				.set(next)
 				.where(eq(interviewRound.id, id));
+			if (
+				(next.panelistId && next.panelistId !== round.panelistId) ||
+				(next.state && !unresolved.some((state) => state === next.state))
+			) {
+				await retireRoundPreparation(tx, id);
+			}
 			await recordEvent(tx, actor, round, input.action, round.revision + 1, id);
 		}
 		await receipt.record(id);
@@ -522,7 +531,7 @@ async function applyHrChange(
 			next.cancelledAt = now;
 			next.cancellationCode = "panelist_unavailable";
 			next.state = "cancelled";
-			await revokeAdmission(tx, id, now);
+			await revokeAdmission(tx, id, now, true);
 			break;
 		}
 		case "no_show":
@@ -548,7 +557,7 @@ async function applyHrChange(
 					? "withdrawn"
 					: "no_show";
 		next.closedAt = now;
-		await revokeAdmission(tx, id, now);
+		await revokeAdmission(tx, id, now, true);
 	}
 }
 

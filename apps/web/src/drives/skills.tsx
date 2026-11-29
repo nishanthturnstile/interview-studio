@@ -1,4 +1,5 @@
 import {
+	type Skill,
 	type SkillSet,
 	skillSaveSchema,
 	skillSetSchema,
@@ -23,6 +24,7 @@ type SkillRow = { key: string; id?: string; name: string };
 export const Skills = memo(function Skills({
 	driveId,
 	set,
+	suggestions,
 	hr,
 	request,
 	onSaved,
@@ -30,6 +32,7 @@ export const Skills = memo(function Skills({
 }: {
 	driveId: string;
 	set: SkillSet;
+	suggestions?: Skill[];
 	hr: boolean;
 	request: DriveRequest;
 	onSaved: (set: SkillSet) => void;
@@ -106,10 +109,12 @@ export const Skills = memo(function Skills({
 	}
 
 	return (
-		<Card size="sm" className="min-w-0 gap-3">
-			<CardHeader className="flex flex-wrap items-center justify-between gap-2">
+		<Card size="sm" className="min-w-0 gap-4">
+			<CardHeader className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/35">
 				<CardTitle>
-					<h3>{title} skills</h3>
+					<h3 className="text-lg leading-tight font-semibold tracking-tight">
+						{title} skills
+					</h3>
 				</CardTitle>
 				{(dirty || rows.length > 0) && (
 					<Badge
@@ -126,6 +131,52 @@ export const Skills = memo(function Skills({
 				)}
 			</CardHeader>
 			<CardContent className="flex min-w-0 flex-col gap-4">
+				{hr && suggestions && (
+					<section
+						aria-label={`${title} suggestions`}
+						className="space-y-2 rounded-lg border border-info bg-info/40 p-3"
+					>
+						<h4 className="text-sm font-semibold text-info-foreground">
+							Suggested {title} skills
+						</h4>
+						{suggestions.length === 0 && (
+							<p className="text-xs text-muted-foreground">
+								No skills were suggested for this round.
+							</p>
+						)}
+						<ul className="divide-y divide-border">
+							{suggestions.map(({ id, name }) => {
+								const added = rows.some(
+									(row) =>
+										row.key === id ||
+										row.name.trim().toLowerCase() === name.toLowerCase(),
+								);
+								return (
+									<li
+										key={id}
+										className="flex min-w-0 items-center justify-between gap-2 py-1.5 text-sm [overflow-wrap:anywhere]"
+									>
+										<span>{name}</span>
+										<Button
+											type="button"
+											size="sm"
+											variant="ghost"
+											aria-label={`Add suggested ${title} skill ${name}`}
+											disabled={added || saving || rows.length >= 50}
+											onClick={() => {
+												addFocus.current = id;
+												edit([...rows, { key: id, name }]);
+											}}
+										>
+											{added ? "Added" : "Add"}
+										</Button>
+									</li>
+								);
+							})}
+						</ul>
+					</section>
+				)}
+
 				{!rows.length && (
 					<p className="rounded-md border border-dashed bg-muted/35 px-4 py-5 text-sm text-muted-foreground">
 						{hr
@@ -138,10 +189,7 @@ export const Skills = memo(function Skills({
 						{rows.length > 0 && (
 							<ol className="flex min-w-0 flex-col gap-1.5">
 								{rows.map((row, index) => (
-									<li
-										key={row.key}
-										className="rounded-md bg-muted/45 px-2 py-1.5"
-									>
+									<li key={row.key} className="border-b py-2">
 										<Field
 											orientation="horizontal"
 											className="grid min-w-0 grid-cols-[1.4rem_minmax(0,1fr)] gap-x-2 gap-y-0 @min-[335px]/field-group:grid-cols-[1.4rem_minmax(0,1fr)_auto]"
@@ -227,7 +275,7 @@ export const Skills = memo(function Skills({
 					)
 				)}
 				{hr && (
-					<div className="flex flex-wrap items-center gap-2">
+					<div className="flex flex-wrap items-center gap-2 border-t pt-3">
 						<Button
 							size="sm"
 							variant="outline"
@@ -253,7 +301,6 @@ export const Skills = memo(function Skills({
 						{!draft && rows.length > 0 && !set.reviewedAt && (
 							<Button
 								size="sm"
-								variant="outline"
 								disabled={saving}
 								onClick={() => void save(true)}
 							>

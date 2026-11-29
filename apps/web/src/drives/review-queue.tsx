@@ -1,9 +1,12 @@
 import {
+	type PreparationStatus,
+	preparationBatchViewSchema,
 	type ReviewQueueItem,
 	type ReviewQueueStatus,
 	reviewQueueSchema,
 	reviewQueueStatusSchema,
 } from "@studio/contracts";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import {
 	ChevronLeft,
@@ -15,6 +18,7 @@ import {
 	FileText,
 	ListFilter,
 	Search,
+	Sparkles,
 } from "lucide-react";
 import {
 	type CSSProperties,
@@ -51,6 +55,16 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
+import {
+	interviewMessage,
+	interviewRequest,
+	retryInterviewRead,
+} from "../interviews/api";
+import {
+	pendingPreparation,
+	preparationLabels,
+	preparationMessage,
+} from "../preparation/status";
 import { type DriveRequest, requestMessage } from "./api";
 import { reviewLabel } from "./candidate";
 import { documentLabel } from "./document";
@@ -69,10 +83,12 @@ const statusLabels: Record<ReviewQueueStatus, string> = {
 const QueueRow = memo(function QueueRow({
 	item,
 	offset,
+	preparation,
 	onOpen,
 }: {
 	item: ReviewQueueItem;
 	offset: number;
+	preparation?: { status: PreparationStatus; description: string };
 	onOpen: (
 		item: ReviewQueueItem,
 		offset: number,
@@ -154,6 +170,11 @@ const QueueRow = memo(function QueueRow({
 					<span>
 						<span>{documentLabel(document)}</span>
 						{missing && <span className="block">Missing {missing}</span>}
+						{preparation && (
+							<span className="block" title={preparation.description}>
+								AI {preparationLabels[preparation.status].toLowerCase()}
+							</span>
+						)}
 					</span>
 				</span>
 				<span
@@ -245,6 +266,84 @@ export const ReviewQueue = memo(function ReviewQueue({
 	const resultKey = result?.key;
 	const waiting = !data && !error;
 	const filtered = Boolean(query.q || query.status !== "all");
+	const candidates =
+		data?.items.flatMap(({ candidate, document }) =>
+			candidate?.reviewState === "draft" && document.parseState === "succeeded"
+				? [candidate.id]
+				: [],
+		) ?? [];
+	const batchPath = `/staff/drives/${driveId}/preparation/profiles`;
+	const batchKey = [
+		"preparation-page",
+		batchPath,
+		candidates.join(","),
+	] as const;
+	const queryClient = useQueryClient();
+	const batch = useQuery({
+		queryKey: batchKey,
+		queryFn: ({ signal }) =>
+			interviewRequest(
+				`${batchPath}?ids=${candidates.join(",")}`,
+				preparationBatchViewSchema,
+				{ signal },
+			),
+		enabled: candidates.length > 0,
+		retry: retryInterviewRead,
+		refetchOnWindowFocus: "always",
+		refetchInterval: ({ state }) =>
+			state.data?.some(({ status }) => pendingPreparation(status))
+				? 1800
+				: false,
+	});
+	const statuses = batch.isError ? undefined : batch.data;
+	const eligible =
+		statuses
+			?.filter(
+				({ canGenerate, status }) =>
+					canGenerate && status !== "ready" && !pendingPreparation(status),
+			)
+			.map(({ candidateId }) => candidateId) ?? [];
+	const generatePage = useMutation({
+		mutationFn: ({ ids }: { ids: string[]; key: typeof batchKey }) =>
+			interviewRequest(batchPath, preparationBatchViewSchema, {
+				data: {
+					commandId: crypto.randomUUID(),
+					mode: "generate",
+					candidateIds: ids,
+				},
+			}),
+		onMutate: async ({ key }) => {
+			await queryClient.cancelQueries({ queryKey: key });
+		},
+		onSuccess: (rows, { key }) => {
+			queryClient.setQueryData<typeof rows>(
+				key,
+				(current) =>
+					current?.map(
+						(previous) =>
+							rows.find(
+								({ candidateId }) => candidateId === previous.candidateId,
+							) ?? previous,
+					) ?? rows,
+			);
+			// Refresh any candidate sheet already open for an affected record.
+			for (const { candidateId } of rows)
+				void queryClient.invalidateQueries({
+					queryKey: [
+						"preparation",
+						`/staff/drives/${driveId}/candidates/${candidateId}/preparation`,
+					],
+				});
+		},
+	});
+	const pendingCount =
+		statuses?.filter(({ status }) => pendingPreparation(status)).length ?? 0;
+	const readyCount =
+		statuses?.filter(({ status }) => status === "ready").length ?? 0;
+	const needsAttention =
+		statuses?.filter(({ status }) =>
+			["failed", "busy", "source_changed", "rate_limited"].includes(status),
+		).length ?? 0;
 
 	useEffect(() => () => window.clearTimeout(debounce.current), []);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: Reset only the results scroll when a different search or page arrives.
@@ -398,11 +497,15 @@ export const ReviewQueue = memo(function ReviewQueue({
 							ref={title}
 							tabIndex={-1}
 							id="candidate-review"
-							className="scroll-mt-6 outline-none"
+							className="scroll-mt-6 text-2xl leading-tight font-semibold tracking-tight outline-none"
 						>
 							Candidate review
 						</h2>
 					</CardTitle>
+					<p className="mt-1 max-w-[62ch] text-sm leading-relaxed text-muted-foreground">
+						Open a resume to verify candidate details before confirming the
+						record.
+					</p>
 				</CardHeader>
 				<div className="flex flex-col gap-2 border-b px-3 pt-3 pb-3 @min-[26rem]/queue:flex-row @min-[26rem]/queue:items-center @min-[30rem]/queue:px-5">
 					<InputGroup className="h-10 flex-1">
@@ -444,6 +547,57 @@ export const ReviewQueue = memo(function ReviewQueue({
 						</SelectContent>
 					</Select>
 				</div>
+				<div className="grid min-w-0 items-center gap-2 border-b bg-info/40 px-3 py-3 @min-[30rem]/queue:px-5 @min-[43rem]/queue:grid-cols-[1fr_auto]">
+					<div className="flex min-w-0 items-start gap-2">
+						<Sparkles
+							aria-hidden
+							className="mt-0.5 size-4 shrink-0 text-info-foreground"
+						/>
+						<div className="min-w-0 space-y-1">
+							<p className="text-sm font-semibold text-info-foreground">
+								AI resume suggestions
+							</p>
+							<p
+								role="status"
+								className="text-xs leading-relaxed text-muted-foreground"
+							>
+								{candidates.length > 0 && batch.isPending
+									? "Checking eligibility…"
+									: candidates.length === 0
+										? "Available for eligible drafts on this page."
+										: statuses?.length &&
+												statuses.every(({ reason }) => reason === "disabled")
+											? "AI preparation is disabled. You can review each resume manually."
+											: [
+													`${eligible.length} eligible`,
+													pendingCount > 0 && `${pendingCount} in progress`,
+													readyCount > 0 && `${readyCount} ready`,
+													needsAttention > 0 &&
+														`${needsAttention} need attention`,
+												]
+													.filter(Boolean)
+													.join(" · ")}
+							</p>
+							{(batch.error || generatePage.error) && (
+								<p role="alert" className="text-xs text-destructive">
+									{interviewMessage(batch.error ?? generatePage.error)}
+								</p>
+							)}
+						</div>
+					</div>
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						className="h-auto min-h-10 justify-self-start whitespace-normal"
+						disabled={!eligible.length || generatePage.isPending}
+						onClick={() =>
+							generatePage.mutate({ ids: eligible, key: batchKey })
+						}
+					>
+						Generate suggestions for this page
+					</Button>
+				</div>
 				<div
 					aria-hidden="true"
 					className="hidden grid-cols-(--candidate-columns) gap-4 overflow-hidden border-b bg-muted/55 px-5 py-2 text-xs font-medium text-muted-foreground [scrollbar-gutter:stable] @min-[30rem]/queue:grid"
@@ -475,14 +629,29 @@ export const ReviewQueue = memo(function ReviewQueue({
 					)}
 					{displayed && displayed.items.length > 0 && (
 						<ul className="divide-y">
-							{displayed.items.map((row, index) => (
-								<QueueRow
-									item={row}
-									offset={visibleStart + index}
-									key={row.document.id}
-									onOpen={openCandidate}
-								/>
-							))}
+							{displayed.items.map((row, index) => {
+								const status = statuses?.find(
+									({ candidateId }) => candidateId === row.candidate?.id,
+								);
+								return (
+									<QueueRow
+										item={row}
+										offset={visibleStart + index}
+										key={row.document.id}
+										onOpen={openCandidate}
+										preparation={
+											status &&
+											status.status !== "idle" &&
+											status.reason !== "disabled"
+												? {
+														status: status.status,
+														description: preparationMessage(status),
+													}
+												: undefined
+										}
+									/>
+								);
+							})}
 						</ul>
 					)}
 					{data && data.items.length === 0 && !error && (

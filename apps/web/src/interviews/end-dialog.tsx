@@ -1,4 +1,4 @@
-import { Square } from "lucide-react";
+import { Check, LoaderCircle, Square } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -56,7 +56,10 @@ export function EndInterviewDialog({
 				{!candidate && <Square aria-hidden="true" />}
 				End interview
 			</DialogTrigger>
-			<DialogContent showCloseButton={false}>
+			<DialogContent
+				showCloseButton={false}
+				className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-[27rem]"
+			>
 				<DialogHeader>
 					<DialogTitle>End this interview?</DialogTitle>
 					<DialogDescription>
@@ -65,9 +68,26 @@ export function EndInterviewDialog({
 							: "This closes access for the candidate and moves the round to Awaiting feedback."}
 					</DialogDescription>
 				</DialogHeader>
-				{preparing && (
-					<p role="status" className="text-sm text-muted-foreground">
-						Saving and checking workspace…
+				{(preparing ||
+					(candidate && ready && !pending && error === undefined)) && (
+					<p
+						role="status"
+						className="flex items-start gap-2 rounded-md bg-muted px-3 py-2 text-sm leading-relaxed"
+					>
+						{preparing ? (
+							<LoaderCircle
+								aria-hidden="true"
+								className="mt-0.5 size-4 shrink-0 text-info-foreground motion-safe:animate-spin"
+							/>
+						) : (
+							<Check
+								aria-hidden="true"
+								className="mt-0.5 size-4 shrink-0 text-success-foreground"
+							/>
+						)}
+						{preparing
+							? "Saving and checking workspace…"
+							: "Your workspace is saved and ready to close."}
 					</p>
 				)}
 				{error !== undefined && <InterviewAlert error={error} />}

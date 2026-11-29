@@ -91,6 +91,7 @@ const messages: Partial<Record<InterviewError["error"], string>> = {
 		"The candidate’s interview progress changed. Review the latest details before trying again.",
 	draft_changed:
 		"A newer draft was saved. Compare it with your changes before saving again.",
+	evidence_changed: "The evidence selection changed. Review it and try again.",
 	assessment_incomplete:
 		"Rate every skill, choose a decision, and enter a rationale before submitting.",
 	l1_handoff_changed:

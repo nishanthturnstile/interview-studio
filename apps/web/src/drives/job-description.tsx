@@ -121,27 +121,48 @@ export function JobDescriptionEditor({
 	}
 
 	return (
-		<Card id="job-description" size="sm" className="min-w-0 scroll-mt-6 gap-3">
-			<CardHeader>
+		<Card
+			id="job-description"
+			tabIndex={-1}
+			size="sm"
+			className="min-w-0 scroll-mt-6 gap-4"
+		>
+			<CardHeader className="gap-2 border-b">
 				<CardTitle>
-					<h2 className="flex items-center gap-2">
+					<h2 className="flex items-center gap-2 text-xl leading-tight font-semibold tracking-tight">
 						<FileText
 							aria-hidden="true"
-							className="size-4 shrink-0 text-muted-foreground"
+							className="size-5 shrink-0 text-primary"
 						/>
 						Job description
 					</h2>
 				</CardTitle>
+				<p className="mt-1 text-sm text-muted-foreground">
+					Save the role requirements that inform scorecard skills.
+				</p>
 			</CardHeader>
 			<CardContent className="flex flex-col gap-4">
+				<div className="flex min-w-0 flex-col gap-3 border-b pb-3">
+					{source}
+					{extracted && extracted !== text && (
+						<Button
+							className="self-start"
+							size="sm"
+							variant="ghost"
+							disabled={saving || Boolean(conflict)}
+							onClick={() => edit(extracted)}
+						>
+							<RotateCcw aria-hidden="true" />
+							Use text from file
+						</Button>
+					)}
+				</div>
 				<form className="flex min-w-0 flex-col gap-3" onSubmit={submit}>
 					<Field>
-						<FieldLabel htmlFor={id} className="sr-only">
-							Job description text
-						</FieldLabel>
+						<FieldLabel htmlFor={id}>Job description text</FieldLabel>
 						<Textarea
 							id={id}
-							className="h-36 min-h-28 max-h-96 min-w-0 resize-y overflow-auto [field-sizing:fixed] px-3 py-2.5 leading-relaxed caret-primary"
+							className="h-32 min-h-28 max-h-96 min-w-0 resize-y overflow-auto [field-sizing:fixed] px-3 py-2.5 leading-relaxed caret-primary"
 							value={text}
 							placeholder="Type or paste the responsibilities, requirements, and qualifications…"
 							maxLength={jobDescriptionLimit}
@@ -223,21 +244,6 @@ export function JobDescriptionEditor({
 						</div>
 					)}
 				</form>
-				<div className="flex min-w-0 flex-col gap-3 border-t pt-3">
-					{source}
-					{extracted && extracted !== text && (
-						<Button
-							className="self-start"
-							size="sm"
-							variant="ghost"
-							disabled={saving || Boolean(conflict)}
-							onClick={() => edit(extracted)}
-						>
-							<RotateCcw aria-hidden="true" />
-							Use text from file
-						</Button>
-					)}
-				</div>
 			</CardContent>
 		</Card>
 	);

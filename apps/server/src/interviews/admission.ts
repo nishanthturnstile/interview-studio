@@ -1,6 +1,7 @@
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import type { CandidateInterview, WorkspaceHeadIds } from "@studio/contracts";
 import { and, desc, eq, gt, inArray, isNull, lt, ne, sql } from "drizzle-orm";
+import { stopRoundCapture } from "../capture/fence.ts";
 import {
 	candidateToken,
 	lockCandidateRound,
@@ -289,6 +290,7 @@ export async function verifyCode(
 					isNull(interviewSession.revokedAt),
 				),
 			);
+		await stopRoundCapture(tx, round.id);
 		const token = randomBytes(32).toString("base64url");
 		const [created] = await tx
 			.insert(interviewSession)

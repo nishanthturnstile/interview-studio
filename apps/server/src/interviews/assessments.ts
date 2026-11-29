@@ -8,12 +8,24 @@ import {
 	type assessmentVersionDetailSchema,
 	type correctAssessmentSchema,
 	type saveAssessmentDraftSchema,
+	type scheduledQuestionsSchema,
 	type submitAssessmentSchema,
 } from "@studio/contracts";
 import { and, asc, desc, eq, gt, inArray, isNull } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { z } from "zod";
+import {
+	carryEvidence,
+	citedArtifact,
+	readApprovedEvidence,
+	submitEvidence,
+} from "../capture/evidence.ts";
+import {
+	assessmentContentExpired,
+	assessmentExpiry,
+} from "../capture/retention.ts";
 import { driveSkills } from "../drives/schema.ts";
+import { retireRoundPreparation } from "../preparation/retire.ts";
 import { user } from "../staff/auth-schema.ts";
 import { getStaff } from "../staff/roles.ts";
 import { InterviewProblem } from "./problem.ts";
@@ -68,6 +80,7 @@ export async function readSubmittedVersion(
 	const [row] = await tx
 		.select({
 			version: interviewAssessmentVersion,
+			expired: assessmentContentExpired,
 			author: { id: user.id, name: user.name },
 		})
 		.from(interviewAssessmentVersion)
@@ -92,17 +105,22 @@ export async function readSubmittedVersion(
 		rationale,
 		submittedAt,
 	} = row.version;
+	const evidence = row.expired
+		? []
+		: await readApprovedEvidence(tx, roundId, id);
 	return {
 		id,
 		version,
 		previousVersionId,
-		correctionReason,
+		correctionReason: row.expired ? null : correctionReason,
 		reviewedL1VersionId,
 		decision,
-		ratings,
-		rationale,
+		ratings: row.expired ? [] : ratings,
+		rationale: row.expired ? "Scorecard content expired." : rationale,
 		submittedAt: submittedAt.toISOString(),
 		author: row.author,
+		expired: row.expired || undefined,
+		approvedEvidence: evidence.length ? evidence : undefined,
 	};
 }
 
@@ -147,7 +165,7 @@ async function canCorrectSubmission(
 	return !newer;
 }
 
-async function currentPassingL1(tx: Transaction, l2: RoundRow) {
+export async function currentPassingL1(tx: Transaction, l2: RoundRow) {
 	if (
 		l2.level !== "l2" ||
 		!l2.qualifyingL1RoundId ||
@@ -193,7 +211,19 @@ async function readL1Handoff(
 		.select({ criteria: interviewAssessment.criteria })
 		.from(interviewAssessment)
 		.where(eq(interviewAssessment.roundId, round.qualifyingL1RoundId));
-	return { criteria: snapshot.criteria, submitted: scorecard };
+	const pending =
+		!submitted && (await readCandidacyWorkflow(tx, round)).pending;
+	return {
+		criteria: snapshot.criteria,
+		submitted: {
+			...scorecard,
+			approvedEvidence: pending
+				? []
+				: scorecard.approvedEvidence?.filter(
+						({ content }) => content.kind === "topic",
+					),
+		},
+	};
 }
 
 async function roundAssessment(tx: Transaction, roundId: string) {
@@ -240,25 +270,33 @@ async function assignedAssessmentView(
 		status,
 		attemptRevision: round.revision,
 		criteria: assessment?.criteria ?? null,
-		draft: assessment
-			? {
-					content: assessment.draft,
-					revision: assessment.draftRevision,
-					updatedAt: assessment.draftUpdatedAt?.toISOString() ?? null,
-				}
-			: null,
+		draft:
+			assessment && !submitted?.expired
+				? {
+						content: assessment.draft,
+						revision: assessment.draftRevision,
+						updatedAt: assessment.draftUpdatedAt?.toISOString() ?? null,
+					}
+				: null,
 		submitted,
 		l1Handoff,
 		canEdit,
+		canPrepareQuestions:
+			Boolean(assessment) &&
+			round.state === "scheduled" &&
+			(round.level === "l1" ||
+				(l1Handoff !== null &&
+					!(await readCandidacyWorkflow(tx, round)).pending)),
 		canSubmit: canEdit && round.state === "awaiting_feedback",
-		canCorrect: submitted
-			? await canCorrectSubmission(
-					tx,
-					round,
-					submitted,
-					await readCandidacyWorkflow(tx, round),
-				)
-			: false,
+		canCorrect:
+			submitted && !submitted.expired
+				? await canCorrectSubmission(
+						tx,
+						round,
+						submitted,
+						await readCandidacyWorkflow(tx, round),
+					)
+				: false,
 	};
 }
 
@@ -343,9 +381,16 @@ export function getAssignedAssessment(
 				skillRevision,
 				handoffAuthorName,
 			} = snapshot;
+			const view = await assignedAssessmentView(
+				tx,
+				round,
+				await roundAssessment(tx, id),
+			);
 			const revisionTag = assessmentTag(
 				id,
 				round.revision,
+				view.submitted?.expired ? 1 : 0,
+				view.l1Handoff?.submitted.expired ? 1 : 0,
 				draftRevision,
 				workflowRevision,
 				skillRevision,
@@ -353,14 +398,7 @@ export function getAssignedAssessment(
 				handoffAuthorName,
 			);
 			if (known === revisionTag) return null;
-			return {
-				...(await assignedAssessmentView(
-					tx,
-					round,
-					await roundAssessment(tx, id),
-				)),
-				revisionTag,
-			};
+			return { ...view, revisionTag };
 		},
 		{ isolationLevel: "repeatable read", accessMode: "read only" },
 	);
@@ -411,10 +449,15 @@ async function readHrAssessment(
 		.orderBy(desc(interviewAssessmentVersion.version))
 		.limit(1);
 	if (!head) throw new InterviewProblem(404, "not_found");
-	const revisionTag = assessmentTag(id, head.id, head.authorName);
-	if (known === revisionTag) return null;
 	const submitted = await readSubmittedVersion(tx, id, head.id);
 	if (!submitted) throw new InterviewProblem(404, "not_found");
+	const revisionTag = assessmentTag(
+		id,
+		head.id,
+		head.authorName,
+		submitted.expired ? 1 : 0,
+	);
+	if (known === revisionTag) return null;
 	const [assessment] = await tx
 		.select({ criteria: interviewAssessment.criteria })
 		.from(interviewAssessment)
@@ -424,6 +467,9 @@ async function readHrAssessment(
 
 type AssessmentCommand =
 	| { action: "initialize"; commandId: string }
+	| ({ action: "scheduled_questions" } & z.infer<
+			typeof scheduledQuestionsSchema
+	  >)
 	| ({ action: "draft" } & z.infer<typeof saveAssessmentDraftSchema>)
 	| ({ action: "submit" } & z.infer<typeof submitAssessmentSchema>);
 
@@ -513,7 +559,11 @@ export function changeAssessment(
 			}
 		} else {
 			if (round.level === "l2") await requireNoPendingReview(tx, round);
-			if (!assessment || !isEditable(round))
+			const editable =
+				input.action === "scheduled_questions"
+					? round.state === "scheduled"
+					: isEditable(round);
+			if (!assessment || !editable)
 				throw new InterviewProblem(409, "invalid_transition");
 			const passingL1 = await currentPassingL1(tx, round);
 			if (round.level === "l2" && !passingL1)
@@ -522,14 +572,20 @@ export function changeAssessment(
 				throw new InterviewProblem(409, "draft_changed", {
 					assessment: await assignedAssessmentView(tx, round, assessment),
 				});
-			if (input.action === "draft") {
-				validateRatings(input.content, assessment.criteria);
-				validateDecision(round, input.content.decision);
+			if (input.action === "draft" || input.action === "scheduled_questions") {
+				const content =
+					input.action === "scheduled_questions"
+						? { ...assessment.draft, questions: input.questions }
+						: input.content;
+				if (input.action === "draft") {
+					validateRatings(content, assessment.criteria);
+					validateDecision(round, content.decision);
+				}
 				const revision = assessment.draftRevision + 1;
 				await tx
 					.update(interviewAssessment)
 					.set({
-						draft: input.content,
+						draft: content,
 						draftRevision: revision,
 						draftUpdatedAt: now,
 					})
@@ -574,6 +630,7 @@ export function changeAssessment(
 						reviewedL1VersionId: passingL1,
 						authorId: staffId,
 						submittedAt: now,
+						contentExpiresAt: assessmentExpiry(now),
 					})
 					.returning({ id: interviewAssessmentVersion.id });
 				const revision = round.revision + 1;
@@ -581,6 +638,8 @@ export function changeAssessment(
 					.update(interviewRound)
 					.set({ state: "feedback_submitted", revision })
 					.where(eq(interviewRound.id, id));
+				await submitEvidence(tx, id, version.id, input.evidence);
+				await retireRoundPreparation(tx, id);
 				await advanceWorkflow(
 					tx,
 					round,
@@ -670,6 +729,7 @@ export function correctAssessment(
 		const assessment = await roundAssessment(tx, round.id);
 		if (
 			!previous ||
+			previous.expired ||
 			!assessment ||
 			!(await canCorrectSubmission(tx, round, previous, workflow))
 		)
@@ -694,8 +754,16 @@ export function correctAssessment(
 				correctionReason: input.reason,
 				authorId: staffId,
 				submittedAt: now,
+				contentExpiresAt: assessmentExpiry(now),
 			})
 			.returning({ id: interviewAssessmentVersion.id });
+		await carryEvidence(
+			tx,
+			id,
+			version.id,
+			previous.id,
+			input.removeEvidenceIds ?? [],
+		);
 		const revision = round.revision + 1;
 		await tx
 			.update(interviewRound)
@@ -753,6 +821,7 @@ async function recordL1Correction(
 		return workflow.pending.id;
 	}
 	if (!l2 || previous.decision !== "pass") return undefined;
+	await retireRoundPreparation(tx, l2.id);
 	const kind = nextDecision === "pass" ? "handoff_updated" : "pass_reversed";
 	const submittedL2 =
 		l2.state === "feedback_submitted"
@@ -787,7 +856,7 @@ async function recordL1Correction(
 				cancellationCode: "l1_pass_reversed",
 			})
 			.where(eq(interviewRound.id, l2.id));
-		await revokeAdmission(tx, l2.id, now);
+		await revokeAdmission(tx, l2.id, now, true);
 		await recordEvent(
 			tx,
 			actor,
@@ -845,6 +914,7 @@ export function listAssessmentVersions(
 					previousVersionId: interviewAssessmentVersion.previousVersionId,
 					reviewedL1VersionId: interviewAssessmentVersion.reviewedL1VersionId,
 					correctionReason: interviewAssessmentVersion.correctionReason,
+					expired: assessmentContentExpired,
 					submittedAt: interviewAssessmentVersion.submittedAt,
 					author: { id: user.id, name: user.name },
 				})
@@ -859,6 +929,7 @@ export function listAssessmentVersions(
 				hasNext: versions.length > pageSize,
 				items: versions.slice(0, pageSize).map((version) => ({
 					...version,
+					correctionReason: version.expired ? null : version.correctionReason,
 					submittedAt: version.submittedAt.toISOString(),
 				})),
 			};
@@ -895,6 +966,27 @@ export function getAssessmentVersion(
 				submitted,
 				l1Handoff: await readL1Handoff(tx, round, submitted),
 			};
+		},
+		{ isolationLevel: "repeatable read", accessMode: "read only" },
+	);
+}
+
+export function getCitedArtifact(
+	database: Database,
+	config: InterviewConfig,
+	staffId: string,
+	role: "hr" | "panelist" | "director",
+	roundId: string,
+	versionId: string,
+	evidenceId: string,
+) {
+	return database.transaction(
+		async (tx) => {
+			await requireVersionReader(tx, config, staffId, role, roundId);
+			const version = await readSubmittedVersion(tx, roundId, versionId);
+			if (!version || version.expired)
+				throw new InterviewProblem(404, "not_found");
+			return citedArtifact(tx, roundId, versionId, evidenceId);
 		},
 		{ isolationLevel: "repeatable read", accessMode: "read only" },
 	);

@@ -16,6 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { InterviewRequestError, interviewRequest, useCommandKey } from "./api";
 import { AssessmentNavigation } from "./assessment-navigation";
 import { InterviewAlert } from "./display";
+import { evidenceLabel } from "./evidence-panel";
 import {
 	limitText,
 	type ScorecardInput,
@@ -48,6 +49,7 @@ export function FeedbackCorrection({
 		decision: current.decision,
 		rationale: current.rationale,
 	});
+	const [removed, setRemoved] = useState<string[]>([]);
 	const [reason, setReason] = useState("");
 	const [edited, setEdited] = useState(false);
 	const [pending, setPending] = useState(false);
@@ -76,6 +78,7 @@ export function FeedbackCorrection({
 					expectedVersionId,
 					reason: why.data,
 					scorecard: scorecard.data,
+					removeEvidenceIds: removed.length ? removed : undefined,
 				}));
 		if (!request) return;
 		setPending(true);
@@ -103,7 +106,10 @@ export function FeedbackCorrection({
 			onSubmit={submit}
 			aria-label="Correct feedback"
 		>
-			<AssessmentNavigation dirty={edited || reason !== ""} saving={pending} />
+			<AssessmentNavigation
+				dirty={edited || reason !== "" || removed.length > 0}
+				saving={pending}
+			/>
 			<h3 className="font-semibold" tabIndex={-1} ref={heading}>
 				Correct feedback
 			</h3>
@@ -119,6 +125,7 @@ export function FeedbackCorrection({
 								variant="outline"
 								onClick={() => {
 									setExpectedVersionId(current.id);
+									setRemoved([]);
 									setError(undefined);
 								}}
 							>
@@ -143,6 +150,33 @@ export function FeedbackCorrection({
 				}}
 				disabled={pending || Boolean(retry) || !allowed}
 			/>
+			{!!current.approvedEvidence?.length && (
+				<fieldset
+					className="space-y-2 text-sm"
+					disabled={pending || stale || Boolean(retry)}
+				>
+					<legend className="font-medium">
+						Remove evidence from this correction
+					</legend>
+					{current.approvedEvidence.map(({ id, content }) => (
+						<label className="flex items-start gap-2 break-words" key={id}>
+							<input
+								type="checkbox"
+								checked={removed.includes(id)}
+								onChange={(event) =>
+									setRemoved(
+										event.target.checked
+											? [...removed, id]
+											: removed.filter((value) => value !== id),
+									)
+								}
+							/>
+							{evidenceLabel(content)}
+						</label>
+					))}
+				</fieldset>
+			)}
+
 			<Field>
 				<FieldLabel htmlFor={reasonId}>Correction reason</FieldLabel>
 				<Textarea

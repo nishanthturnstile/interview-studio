@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { evidenceSelectionSchema, reviewedEvidenceSchema } from "./capture.ts";
 import { type Round, skillSchema } from "./drives.ts";
 
 import { isWorkspaceText } from "./interview-text.ts";
@@ -91,6 +92,8 @@ export const submittedAssessmentSchema = assessmentScorecardSchema.extend({
 	reviewedL1VersionId: id.nullable(),
 	author: z.object({ id: z.string(), name: z.string() }),
 	submittedAt: instant,
+	approvedEvidence: z.array(reviewedEvidenceSchema).max(20).optional(),
+	expired: z.boolean().optional(),
 });
 
 const submittedScorecard = z.object({
@@ -101,6 +104,7 @@ const submittedScorecard = z.object({
 export const assessmentVersionMetadataSchema = submittedAssessmentSchema.omit({
 	ratings: true,
 	rationale: true,
+	approvedEvidence: true,
 });
 export type AssessmentVersionMetadata = z.infer<
 	typeof assessmentVersionMetadataSchema
@@ -134,6 +138,7 @@ export const assessmentViewSchema = z.object({
 	submitted: submittedAssessmentSchema.nullable(),
 	l1Handoff: submittedScorecard.nullable(),
 	canEdit: z.boolean(),
+	canPrepareQuestions: z.boolean().optional(),
 	canSubmit: z.boolean(),
 	canCorrect: z.boolean(),
 });
@@ -154,6 +159,7 @@ export const submitAssessmentSchema = z.object({
 	draftRevision: revision,
 	attemptRevision: revision,
 	reviewedL1VersionId: id.optional(),
+	evidence: evidenceSelectionSchema.optional(),
 });
 
 export const correctAssessmentSchema = z.object({
@@ -161,4 +167,5 @@ export const correctAssessmentSchema = z.object({
 	expectedVersionId: id,
 	reason: assessmentReasonSchema,
 	scorecard: assessmentScorecardSchema,
+	removeEvidenceIds: z.array(id).max(20).optional(),
 });

@@ -27,7 +27,7 @@ const editorTheme = EditorView.theme({
 	"&": {
 		height: "var(--workspace-editor-height, clamp(18rem, 42vh, 34rem))",
 		color: "var(--foreground)",
-		backgroundColor: "var(--background)",
+		backgroundColor: "var(--card)",
 	},
 	"&.cm-focused": { outline: "2px solid var(--ring)", outlineOffset: "-2px" },
 	".cm-content": { padding: "0.75rem 0", caretColor: "var(--foreground)" },
@@ -37,10 +37,14 @@ const editorTheme = EditorView.theme({
 		border: "none",
 		paddingRight: "0.375rem",
 	},
-	".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "var(--accent)" },
+	".cm-activeLine, .cm-activeLineGutter": {
+		backgroundColor: "color-mix(in srgb, var(--info) 66%, var(--card))",
+	},
+	".cm-lineNumbers .cm-gutterElement": { padding: "0 0.625rem 0 0.375rem" },
 	".cm-scroller": {
 		fontFamily: "var(--font-mono, monospace)",
 		fontSize: "0.875rem",
+		lineHeight: "1.6",
 	},
 });
 
@@ -210,12 +214,12 @@ export function WorkspaceCode({
 	return (
 		<WorkspaceCodeRun execution={execution} program={value} readOnly={readOnly}>
 			{({ actions, input, output }) => (
-				<div data-workspace-tool>
+				<div className="@container/code-shell min-w-0" data-workspace-tool>
 					<fieldset
 						ref={heading}
 						aria-label="Code controls"
 						tabIndex={-1}
-						className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-3 py-2"
+						className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b px-3 py-2 sm:px-4"
 					>
 						<div className="flex items-center gap-2">
 							{readOnly ? (
@@ -231,7 +235,7 @@ export function WorkspaceCode({
 								<select
 									id={label}
 									value={value.language}
-									className="rounded-md border bg-background px-2 py-1 focus-visible:outline-2 focus-visible:outline-ring"
+									className="min-h-9 max-w-full rounded-md border border-input bg-background px-2.5 focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11"
 									onChange={(event) =>
 										onChange(
 											switchLanguage(
@@ -251,12 +255,16 @@ export function WorkspaceCode({
 								</select>
 							)}
 						</div>
-						{actions}
-						<span id={help} className="text-xs text-muted-foreground">
-							Esc returns to code controls.
-						</span>
+						<div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+							<span id={help} className="text-xs text-muted-foreground">
+								<kbd className="rounded-sm border bg-background px-1 py-0.5 font-sans text-xs">
+									Esc
+								</kbd>{" "}
+								returns to code controls.
+							</span>
+							{actions}
+						</div>
 					</fieldset>
-					{input}
 					{!languageReady && (
 						<p
 							role="status"
@@ -265,8 +273,17 @@ export function WorkspaceCode({
 							Syntax highlighting is unavailable.
 						</p>
 					)}
-					<div ref={root} data-workspace-surface />
-					{output}
+					<div
+						className={`flex min-h-0 min-w-0 flex-1 flex-col ${output ? "@min-[52rem]/code-shell:grid @min-[52rem]/code-shell:grid-cols-[minmax(0,1fr)_minmax(14rem,28%)]" : ""}`}
+					>
+						<div ref={root} data-workspace-surface className="min-w-0" />
+						{output && (
+							<div className="min-h-0 min-w-0 border-t bg-background @min-[52rem]/code-shell:overflow-auto @min-[52rem]/code-shell:border-t-0 @min-[52rem]/code-shell:border-l">
+								{input}
+								{output}
+							</div>
+						)}
+					</div>
 				</div>
 			)}
 		</WorkspaceCodeRun>

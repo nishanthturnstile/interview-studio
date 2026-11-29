@@ -6,6 +6,8 @@ import {
 	assessmentViewSchema,
 	assignedInterviewSchema,
 	assignedInterviewsSchema,
+	assistanceRequestSchema,
+	assistanceReviewSchema,
 	bookInterviewSchema,
 	canManageInterviews,
 	canViewAssignedInterviews,
@@ -15,6 +17,8 @@ import {
 	correctAssessmentSchema,
 	directorReportQuerySchema,
 	eligibleInterviewCandidateSchema,
+	evidenceCommandSchema,
+	evidenceViewSchema,
 	feedbackReviewDetailSchema,
 	feedbackReviewListSchema,
 	hrAssessmentSchema,
@@ -43,14 +47,28 @@ import {
 } from "@studio/contracts";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import type { PgBoss } from "pg-boss";
 import { z } from "zod";
+import {
+	readAssistance,
+	requestAssistance,
+	reviewAssistance,
+} from "../capture/assistance.ts";
+import {
+	changeEvidence,
+	previewEvidenceArtifact,
+	readEvidence,
+} from "../capture/evidence.ts";
+import type { CaptureHttp } from "../capture/http.ts";
 import { logger } from "../logger.ts";
+import { panelistPreparationRoutes } from "../preparation/panelist-routes.ts";
 import type { StaffSessionIdentity } from "../staff/session-access.ts";
 import {
 	changeAssessment,
 	correctAssessment,
 	getAssessmentVersion,
 	getAssignedAssessment,
+	getCitedArtifact,
 	getHrAssessment,
 	listAssessmentVersions,
 } from "./assessments.ts";
@@ -117,7 +135,12 @@ function pageNumber(value: string | undefined) {
 export function interviewStaffRoutes(
 	database: Database,
 	config: InterviewConfig,
-	transport?: { live: WorkspaceLive; trustedOrigins: readonly string[] },
+	transport?: {
+		live: WorkspaceLive;
+		trustedOrigins: readonly string[];
+		boss?: PgBoss;
+		capture?: CaptureHttp;
+	},
 ) {
 	const app = new Hono<{
 		Variables: { staff: StaffIdentity; staffSession: StaffSessionIdentity };
@@ -139,6 +162,136 @@ export function interviewStaffRoutes(
 		});
 	}
 
+	if (transport?.boss)
+		app.route("/", panelistPreparationRoutes(database, transport.boss, config));
+
+	app.get("/my-interviews/:id/assistance", async (c) =>
+		c.json(
+			await readAssistance(
+				database,
+				config,
+				c.get("staffSession"),
+				uuidParam(c.req.param("id")),
+			),
+		),
+	);
+	app.post("/my-interviews/:id/assistance", smallBody, async (c) => {
+		if (!transport?.boss) throw new InterviewProblem(503, "unavailable");
+		return c.json(
+			await requestAssistance(
+				database,
+				transport.boss,
+				config,
+				c.get("staffSession"),
+				uuidParam(c.req.param("id")),
+				await readBody(c, assistanceRequestSchema),
+			),
+			202,
+		);
+	});
+	app.post("/my-interviews/:id/assistance/review", smallBody, async (c) =>
+		c.json(
+			await reviewAssistance(
+				database,
+				config,
+				c.get("staffSession"),
+				uuidParam(c.req.param("id")),
+				await readBody(c, assistanceReviewSchema),
+			),
+		),
+	);
+
+	const capture = transport?.capture;
+	if (capture) {
+		app.get("/my-interviews/:id/capture", async (c) =>
+			c.json(
+				await capture.status(uuidParam(c.req.param("id")), {
+					role: "panelist",
+					staff: c.get("staffSession"),
+				}),
+			),
+		);
+		app.get("/my-interviews/:id/capture/live", (c, next) =>
+			capture.open(c, next, uuidParam(c.req.param("id")), {
+				role: "panelist",
+				staff: c.get("staffSession"),
+			}),
+		);
+		app.post("/my-interviews/:id/capture/stop", smallBody, (c) =>
+			capture.stop(c, uuidParam(c.req.param("id")), {
+				role: "panelist",
+				staff: c.get("staffSession"),
+			}),
+		);
+	}
+	app.get("/my-interviews/:id/evidence", async (c) => {
+		const after = c.req.query("after");
+		return c.json(
+			evidenceViewSchema.parse(
+				await readEvidence(
+					database,
+					config,
+					c.get("staffSession"),
+					uuidParam(c.req.param("id")),
+					after === undefined ? undefined : uuidParam(after),
+				),
+			),
+		);
+	});
+	app.get(
+		"/my-interviews/:id/evidence/artifacts/:kind/:revisionId",
+		async (c) => {
+			const kind = artifactKind(c.req.param("kind"));
+			const artifact = await previewEvidenceArtifact(
+				database,
+				config,
+				c.get("staffSession"),
+				uuidParam(c.req.param("id")),
+				kind,
+				uuidParam(c.req.param("revisionId")),
+			);
+			return c.json({
+				kind: artifact.kind,
+				...artifactSnapshotSchema(artifact.kind).parse(artifact),
+			});
+		},
+	);
+
+	app.post(
+		"/my-interviews/:id/evidence",
+		bodyLimit({ maxSize: 20_000 }),
+		async (c) =>
+			c.json(
+				await changeEvidence(
+					database,
+					config,
+					c.get("staffSession"),
+					uuidParam(c.req.param("id")),
+					await readBody(c, evidenceCommandSchema),
+				),
+			),
+	);
+	for (const [path, role] of [
+		["/reports/interviews/rounds/:id/versions", "director"],
+		["/interviews/:id/assessment/versions", "hr"],
+		["/my-interviews/:id/assessment/versions", "panelist"],
+	] as const) {
+		app.get(`${path}/:versionId/evidence/:evidenceId`, async (c) => {
+			const artifact = await getCitedArtifact(
+				database,
+				config,
+				c.get("staff").id,
+				role,
+				uuidParam(c.req.param("id")),
+				uuidParam(c.req.param("versionId")),
+				uuidParam(c.req.param("evidenceId")),
+			);
+			return c.json({
+				kind: artifact.kind,
+				...artifactSnapshotSchema(artifact.kind).parse(artifact),
+			});
+		});
+	}
 	app.get("/reports/interviews", async (c) => {
 		const query = directorReportQuerySchema.safeParse(c.req.query());
 		if (!query.success) throw new InterviewProblem(400, "invalid_input");

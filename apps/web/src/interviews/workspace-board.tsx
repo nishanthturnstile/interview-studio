@@ -13,6 +13,7 @@ import {
 	type BoardElement,
 	boardElementSchemas,
 } from "@studio/contracts";
+import { Focus } from "lucide-react";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useDarkMode } from "@/components/theme";
 import { Button } from "@/components/ui/button";
@@ -96,7 +97,7 @@ export function BoardSummary({ scene }: { scene: Board }) {
 		element.type === "text" ? [element] : [],
 	);
 	return (
-		<details className="border-t px-3 py-2 text-sm">
+		<details className="border-t bg-background px-3 py-2 text-sm sm:px-4">
 			<summary className="cursor-pointer font-medium">
 				Scene summary · {scene.elements.length}{" "}
 				{scene.elements.length === 1 ? "element" : "elements"}
@@ -257,7 +258,7 @@ export function WorkspaceBoard({
 		>
 			<fieldset
 				aria-label="Whiteboard controls"
-				className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-3 py-2"
+				className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b px-3 py-2 sm:px-4"
 			>
 				<Button
 					ref={heading}
@@ -265,12 +266,17 @@ export function WorkspaceBoard({
 					size="sm"
 					onClick={() => api.current?.scrollToContent()}
 				>
+					<Focus aria-hidden="true" />
 					Center drawing
 				</Button>
-				<span className="text-xs text-muted-foreground">
+				<span className="max-w-[48ch] text-xs leading-snug text-muted-foreground">
 					{readOnly
-						? "Pan and zoom to inspect the board. Esc returns to controls."
-						: "T adds text. Delete erases selection. Ctrl or ⌘ + Z undoes. Esc returns to controls."}
+						? "Pan and zoom to inspect the board."
+						: "Press T to add text or Delete to remove a selection."}{" "}
+					<kbd className="rounded-sm border bg-background px-1 py-0.5 font-sans">
+						Esc
+					</kbd>{" "}
+					returns to controls.
 				</span>
 			</fieldset>
 			{notice && (

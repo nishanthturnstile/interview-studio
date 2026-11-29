@@ -1,10 +1,68 @@
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { type APIRequestContext, expect, test } from "@playwright/test";
+import { promisify } from "node:util";
+import {
+	type APIRequestContext,
+	expect,
+	type Page,
+	test,
+} from "@playwright/test";
 
 const password = process.env.STUDIO_TEST_INTERVIEW_PASSWORD;
 const inbox = process.env.STUDIO_TEST_MAILPIT_URL;
+const captureFixture = process.env.STUDIO_TEST_CAPTURE === "true";
+const fixtureProject = process.env.STUDIO_TEST_COMPOSE_PROJECT;
+const exec = promisify(execFile);
+
+async function enableFixtureCodeRun(
+	project: string,
+	origin: string,
+	roundId: string,
+) {
+	if (
+		!/^studio-[a-z0-9-]+-test$/.test(project) ||
+		!/^[0-9a-f-]{36}$/i.test(roundId)
+	)
+		throw new Error(
+			"Code execution tests require a synthetic round in a studio-*-test project",
+		);
+	const compose = (...args: string[]) =>
+		exec("docker", ["compose", "-p", project, ...args], { timeout: 20_000 });
+	const { stdout } = await compose(
+		"exec",
+		"-T",
+		"app",
+		"node",
+		"-e",
+		"console.log(process.env.STUDIO_AUTH_ORIGIN)",
+	);
+	expect(stdout.trim()).toBe(origin);
+	const enabled = await compose(
+		"exec",
+		"-T",
+		"db",
+		"psql",
+		"-X",
+		"-v",
+		"ON_ERROR_STOP=1",
+		"-U",
+		"studio",
+		"-d",
+		"studio",
+		"-Atc",
+		`update interview_round set code_execution_enabled = true where id = '${roundId}' and state = 'scheduled';`,
+	);
+	expect(enabled.stdout.trim()).toBe("UPDATE 1");
+}
+
+const fixtureTracks = (page: Page) =>
+	page.evaluate(() =>
+		(
+			window as typeof window & { studioFixtureTracks: () => string[] }
+		).studioFixtureTracks(),
+	);
 const seededDrive = "00000000-0000-4000-8400-000000000011";
 
 test.skip(
@@ -68,6 +126,36 @@ test("takes a candidate through both rounds and resolves a corrected hiring deci
 	const applicant = "Riley Chen";
 	const email = `riley-${suffix}@example.test`;
 	const driveRoute = `/staff/drives/${seededDrive}`;
+	let citationCode: string | undefined;
+	let citationBoard: string | undefined;
+	if (captureFixture) {
+		for (const context of [assignedContext, candidateContext, otherContext])
+			await context.addInitScript(() => {
+				const tracks: MediaStreamTrack[] = [];
+				navigator.mediaDevices.getUserMedia = async () => {
+					const audio = new AudioContext();
+					const tone = audio.createOscillator();
+					const volume = audio.createGain();
+					const destination = audio.createMediaStreamDestination();
+					volume.gain.value = 0.02;
+					tone.connect(volume).connect(destination);
+					tone.start();
+					await audio.resume();
+					for (const track of destination.stream.getAudioTracks()) {
+						const stop = track.stop.bind(track);
+						track.stop = () => {
+							stop();
+							void audio.close();
+						};
+						tracks.push(track);
+					}
+					return destination.stream;
+				};
+				Object.assign(window, {
+					studioFixtureTracks: () => tracks.map(({ readyState }) => readyState),
+				});
+			});
+	}
 
 	try {
 		const [hr, panelist, candidate] = await Promise.all([
@@ -117,6 +205,83 @@ test("takes a candidate through both rounds and resolves a corrected hiring deci
 			});
 		});
 
+		await test.step("reviews L1 and L2 suggestions independently", async () => {
+			const created = await hr.request.post("/api/staff/drives", {
+				headers: { ...write, "Idempotency-Key": randomUUID() },
+				data: { name: `Synthetic preparation ${suffix}` },
+			});
+			expect(created.status()).toBe(201);
+			const { id: driveId } = await created.json();
+			const url = `/staff/drives/${driveId}`;
+			const path = `/api${url}/preparation/skills`;
+			const saved = await hr.request.put(`/api${url}/job-description`, {
+				headers: write,
+				data: {
+					revision: 0,
+					text: "Synthetic role, SQL fundamentals and production incident response.",
+				},
+			});
+			expect(saved.status()).toBe(200);
+			let ready = false;
+			await hr.route(
+				(url) => url.pathname === path,
+				(route) => {
+					if (route.request().method() === "POST") ready = true;
+					return route.fulfill({
+						json: {
+							status: ready ? "ready" : "idle",
+							canGenerate: true,
+							limited: false,
+							proposal: ready
+								? {
+										task: "skills",
+										l1: [
+											{ id: randomUUID(), name: "SQL fundamentals", ref: "j1" },
+										],
+										l2: [
+											{
+												id: randomUUID(),
+												name: "Production incident response",
+												ref: "j1",
+											},
+										],
+									}
+								: undefined,
+						},
+					});
+				},
+			);
+			await hr.goto(url);
+			await hr
+				.getByRole("region", { name: "AI skill suggestions" })
+				.getByRole("button", { name: "Generate suggestions" })
+				.click();
+			await hr
+				.getByRole("button", {
+					name: "Add suggested L1 skill SQL fundamentals",
+				})
+				.press("Enter");
+			await expect(hr.getByLabel("L1 skill 1", { exact: true })).toBeFocused();
+			await hr
+				.getByLabel("L1 skill 1", { exact: true })
+				.fill("SQL query fundamentals");
+			await hr.getByRole("button", { name: "Save L1 skills" }).click();
+			await hr.getByRole("button", { name: "Mark L1 reviewed" }).click();
+			await expect(
+				hr.getByText("L1 marked reviewed.", { exact: true }),
+			).toBeVisible();
+			await hr
+				.getByRole("button", {
+					name: "Add suggested L2 skill Production incident response",
+				})
+				.click();
+			await hr.getByRole("button", { name: "Save L2 skills" }).click();
+			await hr.getByRole("button", { name: "Mark L2 reviewed" }).click();
+			await expect(
+				hr.getByText("L2 marked reviewed.", { exact: true }),
+			).toBeVisible();
+		});
+
 		await hr.goto(driveRoute);
 		const filename = `intake-${suffix}.pdf`;
 		await hr.getByLabel("Choose resumes").setInputFiles({
@@ -145,33 +310,113 @@ test("takes a candidate through both rounds and resolves a corrected hiring deci
 			})
 			.toBe(true);
 
+		if (!draftId) throw new Error("Candidate draft missing");
+		const intake = `/api${driveRoute}/candidates/${draftId}`;
+		expect(
+			await (await hr.request.get(`${intake}/preparation`)).json(),
+		).toMatchObject({ reason: "disabled" });
+		const batchPath = `/api${driveRoute}/preparation/profiles`;
+		let generated = false;
+		await hr.route(
+			(url) => url.pathname === batchPath,
+			async (route) => {
+				if (route.request().method() === "POST") {
+					expect(route.request().postDataJSON()).toMatchObject({
+						mode: "generate",
+						candidateIds: [draftId],
+					});
+					generated = true;
+				}
+				await route.fulfill({
+					json: [
+						{
+							candidateId: draftId,
+							status: generated ? "ready" : "idle",
+							canGenerate: true,
+						},
+					],
+				});
+			},
+		);
+		await hr
+			.getByRole("searchbox", { name: "Search candidates" })
+			.fill(filename);
+		await expect(hr.getByText("1 eligible", { exact: true })).toBeVisible();
+		await hr
+			.getByRole("button", { name: "Generate suggestions for this page" })
+			.press("Enter");
+		await expect(
+			hr.getByText("0 eligible · 1 ready", { exact: true }),
+		).toBeVisible();
+		const profilePath = `${intake}/preparation`;
+		let providerFailed = false;
+		await hr.route(
+			(url) => url.pathname === profilePath,
+			(route) => {
+				if (route.request().method() === "POST") providerFailed = true;
+				return route.fulfill({
+					json: {
+						status: providerFailed ? "failed" : "ready",
+						reason: providerFailed ? "quota" : undefined,
+						canGenerate: true,
+						limited: false,
+						proposal: {
+							task: "profile",
+							values: {
+								name: "Riley Chenn",
+								email: "unselected@example.test",
+								years: 4.5,
+							},
+						},
+					},
+				});
+			},
+		);
+		await row.press("Enter");
+		const candidateSheet = hr.getByRole("dialog", { name: "Review candidate" });
+		await candidateSheet.getByLabel("Candidate email").fill(email);
+		await candidateSheet
+			.getByRole("button", { name: "Use suggested name" })
+			.press("Enter");
+		await expect(candidateSheet.getByLabel("Candidate name")).toHaveValue(
+			"Riley Chenn",
+		);
+		await candidateSheet.getByLabel("Candidate name").fill(applicant);
+		await candidateSheet
+			.getByRole("button", { name: "Use suggested years of experience" })
+			.click();
+		await expect(candidateSheet.getByLabel("Candidate email")).toHaveValue(
+			email,
+		);
+		await candidateSheet.getByRole("button", { name: "Regenerate" }).click();
+		await expect(
+			candidateSheet.getByText(/provider quota is exhausted/),
+		).toBeVisible();
+		await candidateSheet.getByRole("button", { name: "Save draft" }).click();
+		await expect(
+			candidateSheet.getByText("Candidate saved.", { exact: true }),
+		).toBeVisible();
+		await candidateSheet
+			.getByRole("button", { name: "Confirm candidate" })
+			.click();
+		await expect(
+			candidateSheet.getByText("Candidate confirmed.", { exact: true }),
+		).toBeVisible();
+		await hr.keyboard.press("Escape");
+		await expect(row).toBeFocused();
+
 		await hr.getByRole("link", { name: "Interviews", exact: true }).click();
 		const search = hr.getByRole("searchbox", { name: "Candidate" });
 		await expect(hr.getByTestId("interview-list")).toBeVisible();
 		await search.fill(email);
-		await expect(hr.getByText("No matches", { exact: true })).toBeVisible();
-		const intake = `/api${driveRoute}/candidates/${draftId}`;
-		expect(
-			(
-				await hr.request.patch(intake, {
-					headers: write,
-					data: { revision: 0, name: applicant, email, years: 4.5 },
-				})
-			).status(),
-		).toBe(200);
-		expect(
-			(
-				await hr.request.post(`${intake}/confirm`, {
-					headers: write,
-					data: { revision: 1 },
-				})
-			).status(),
-		).toBe(200);
-		await hr.reload();
-		await expect(search).toHaveValue(email);
 		const schedule = hr.getByRole("button", {
 			name: `Schedule L1 for ${applicant}`,
 		});
+		await expect
+			.poll(() => new URL(hr.url()).searchParams.get("search"))
+			.toBe(email);
+		await hr.reload();
+		await expect(search).toHaveValue(email);
 		await expect(schedule).toBeVisible();
 		await expect(hr.getByTestId("interview-list")).toContainText(
 			"Platform Engineering",
@@ -369,6 +614,99 @@ test("takes a candidate through both rounds and resolves a corrected hiring deci
 		await expect(
 			panelist.getByRole("button", { name: "Start interview" }),
 		).toBeDisabled();
+		const preparationPath = `/api/staff/my-interviews/${id}/preparation`;
+		const liveStatus = await panelist.request.get(preparationPath);
+		expect(liveStatus.headers()["cache-control"]).toBe("no-store");
+		expect(await liveStatus.json()).toMatchObject({
+			status: "unavailable",
+			reason: "disabled",
+		});
+		let requestedQuestions = false;
+		const proposed = [
+			{
+				id: randomUUID(),
+				text: "How do you test this?",
+				skillRef: "s1",
+				evidenceRef: "j1",
+			},
+			{
+				id: randomUUID(),
+				text: "How do you monitor this?",
+				skillRef: null,
+				evidenceRef: null,
+			},
+		];
+		await panelist.route(
+			(url) => url.pathname === preparationPath,
+			async (route) => {
+				if (route.request().method() === "POST") {
+					requestedQuestions = true;
+					await route.fulfill({
+						json: { status: "queued", canGenerate: true, limited: false },
+					});
+				} else {
+					await route.fulfill({
+						json: {
+							status: requestedQuestions ? "ready" : "idle",
+							canGenerate: true,
+							limited: false,
+							proposal: requestedQuestions
+								? { task: "questions", questions: proposed }
+								: undefined,
+						},
+					});
+				}
+			},
+		);
+		await panelist.setViewportSize({ width: 390, height: 844 });
+		const preparation = panelist.getByRole("region", {
+			name: "AI question suggestions",
+		});
+		await panelist.reload();
+		await preparation
+			.getByRole("button", { name: "Generate suggestions" })
+			.press("Enter");
+		await expect(
+			preparation.getByText("Queued", { exact: true }),
+		).toBeVisible();
+		await preparation
+			.getByRole("button", { name: "Edit suggestion" })
+			.first()
+			.press("Enter");
+		const editQuestion = preparation.getByLabel("Suggested question 1", {
+			exact: true,
+		});
+		await expect(editQuestion).toBeFocused();
+		await editQuestion.fill("How do you test a production rollback?");
+		await preparation
+			.getByRole("button", { name: "Add suggested question" })
+			.first()
+			.press("Enter");
+		const preparedQuestion = panelist.getByLabel("Question 1", { exact: true });
+		await expect(preparedQuestion).toBeFocused();
+		await panelist
+			.getByRole("button", { name: "Add question", exact: true })
+			.press("Enter");
+		await panelist
+			.getByLabel("Question 2", { exact: true })
+			.fill("What would you improve first?");
+		await panelist
+			.getByRole("button", { name: "Save questions" })
+			.press("Enter");
+		await expect(
+			panelist.getByText("Questions saved", { exact: true }),
+		).toBeVisible();
+		await panelist.unrouteAll();
+		await panelist.reload();
+		await expect(preparedQuestion).toHaveValue(
+			"How do you test a production rollback?",
+		);
+		await expect(
+			panelist.getByLabel("Question 2", { exact: true }),
+		).toHaveValue("What would you improve first?");
+		await expect(
+			preparation.getByText(/AI preparation is disabled/),
+		).toBeVisible();
 		const panelistHome = await assignedContext.newPage();
 		await panelistHome.goto("/staff");
 		const attention = panelistHome.getByRole("region", {
@@ -392,6 +730,11 @@ test("takes a candidate through both rounds and resolves a corrected hiring deci
 				await otherContext.request.get(`/api/staff/my-interviews/${id}`)
 			).status(),
 		).toBe(404);
+		expect((await otherContext.request.get(preparationPath)).status()).toBe(
+			404,
+		);
+		expect((await hr.request.get(preparationPath)).status()).toBe(403);
+		expect((await candidate.request.get(preparationPath)).status()).toBe(401);
 		expect(
 			(await otherContext.request.get("/api/staff/interviews")).status(),
 		).toBe(403);
@@ -473,6 +816,76 @@ test("takes a candidate through both rounds and resolves a corrected hiring deci
 				name: `Continue interview for ${applicant}`,
 			}),
 		).toBeVisible({ timeout: 12_000 });
+		if (captureFixture)
+			await test.step("requires both agreements, relays private speech, and releases both browsers on candidate stop", async () => {
+				const panelistCapture = panelist.getByRole("region", {
+					name: "Interview transcription",
+				});
+				const candidateCapture = candidate.getByRole("region", {
+					name: "Interview transcription",
+				});
+				await expect(
+					panelistCapture.getByText("Transcription is off.", { exact: true }),
+				).toBeVisible({ timeout: 12000 });
+				await expect(
+					candidateCapture.getByText("Transcription is off.", { exact: true }),
+				).toBeVisible({ timeout: 12000 });
+
+				await panelistCapture
+					.getByRole("button", { name: "Request transcription", exact: true })
+					.click();
+				await panelistCapture
+					.getByRole("button", { name: "Agree to transcription" })
+					.click();
+				await expect(
+					panelistCapture.getByText(
+						"Waiting for the other participant to agree.",
+					),
+				).toBeVisible();
+				await expect(
+					panelistCapture.getByRole("button", { name: "Enable microphone" }),
+				).toHaveCount(0);
+				await candidateCapture
+					.getByRole("button", { name: "Agree to transcription" })
+					.click();
+				await Promise.all([
+					candidateCapture
+						.getByRole("button", { name: "Enable microphone" })
+						.click(),
+					panelistCapture
+						.getByRole("button", { name: "Enable microphone" })
+						.click(),
+				]);
+				await expect(
+					panelistCapture.getByLabel("Private live captions"),
+				).toContainText("I would test the result", { timeout: 12000 });
+				await expect(
+					candidateCapture.getByLabel("Private live captions"),
+				).toHaveCount(0);
+				expect(await fixtureTracks(candidate)).toEqual(["live"]);
+				expect(await fixtureTracks(panelist)).toEqual(["live"]);
+				await candidateCapture
+					.getByRole("button", { name: "Stop transcription" })
+					.click();
+				await expect.poll(() => fixtureTracks(candidate)).toEqual(["ended"]);
+				await expect
+					.poll(() => fixtureTracks(panelist), { timeout: 6000 })
+					.toEqual(["ended"]);
+				await expect(
+					panelistCapture.getByText("Transcription stopped."),
+				).toBeVisible();
+				await panelistCapture
+					.getByRole("button", { name: "Request transcription again" })
+					.click();
+				await expect(
+					candidateCapture.getByRole("button", {
+						name: "Agree to transcription",
+					}),
+				).toBeVisible();
+				await panelistCapture
+					.getByRole("button", { name: "Stop transcription" })
+					.click();
+			});
 		const candidateWorkspace = candidate.getByRole("region", {
 			name: "Interview workspace",
 		});
@@ -558,6 +971,106 @@ test("takes a candidate through both rounds and resolves a corrected hiring deci
 		await expect(
 			panelistWorkspace.getByText("Synthetic canvas note", { exact: true }),
 		).toBeVisible();
+		if (captureFixture)
+			await test.step("records asked questions, requests a private follow-up, and pins exact revisions", async () => {
+				const panelistRound = `/api/staff/my-interviews/${id}`;
+				const browserEvidence = panelist.getByText(
+					/^Private transcript and evidence/,
+				);
+				await browserEvidence.click();
+				await panelist
+					.getByLabel("Question actually asked")
+					.fill("How would you check your result?");
+				await panelist.getByRole("button", { name: "Mark as asked" }).click();
+				await expect(
+					panelist.getByText("How would you check your result?", {
+						exact: true,
+					}),
+				).toBeVisible();
+				await panelist
+					.getByRole("button", { name: "Suggest a follow-up" })
+					.click();
+				await panelist
+					.getByRole("group", { name: "Asked questions" })
+					.getByRole("checkbox")
+					.first()
+					.check();
+				await panelist
+					.getByRole("button", { name: "Request follow-up" })
+					.click();
+				await expect(
+					panelist.getByText(
+						"How would you verify that approach with a concrete example?",
+						{ exact: true },
+					),
+				).toBeVisible({ timeout: 12000 });
+				await panelist.getByRole("button", { name: "Dismiss" }).click();
+				await panelist
+					.getByRole("button", { name: "Select excerpt" })
+					.first()
+					.click();
+				await panelist.getByRole("button", { name: "Approve excerpt" }).click();
+				await panelist
+					.getByRole("button", { name: "Load saved code and drawing" })
+					.click();
+				await panelist
+					.getByLabel("Citation label")
+					.fill("Reviewed Python example");
+				await panelist
+					.getByRole("button", { name: "Approve saved revision" })
+					.click();
+				await expect(
+					panelist.getByText("Reviewed Python example", { exact: true }),
+				).toBeVisible();
+				await panelist
+					.getByLabel("Saved workspace revision")
+					.selectOption("board");
+				await panelist.getByLabel("Citation label").fill("Reviewed diagram");
+				await panelist
+					.getByRole("button", { name: "Approve saved revision" })
+					.click();
+				await expect(
+					panelist.getByText("Reviewed diagram", { exact: true }),
+				).toBeVisible();
+				await panelist
+					.getByLabel("Unresolved L2 topic")
+					.fill("Verify the test coverage across boundary cases.");
+				await panelist
+					.getByRole("button", { name: "Approve L2 topic" })
+					.click();
+				await expect(panelist.getByText(/4 selected/)).toBeVisible();
+				const staged = await (
+					await panelist.request.get(`${panelistRound}/evidence`)
+				).json();
+				citationCode = staged.selected.find(
+					(item: { content: { label?: string } }) =>
+						item.content.label === "Reviewed Python example",
+				)?.content.revisionId;
+				citationBoard = staged.selected.find(
+					(item: { content: { label?: string } }) =>
+						item.content.label === "Reviewed diagram",
+				)?.content.revisionId;
+				expect(citationCode).toBeTruthy();
+				expect(citationBoard).toBeTruthy();
+				expect(
+					(
+						await otherContext.request.get(`${panelistRound}/evidence`)
+					).status(),
+				).toBe(404);
+				expect(
+					(await candidate.request.get(`${panelistRound}/evidence`)).status(),
+				).toBe(401);
+				await browserEvidence.click();
+				await candidateWorkspace.getByRole("tab", { name: "Code" }).click();
+				await candidateSource.fill('print("A newer revision")');
+				await expect(
+					candidateWorkspace.getByText("Saved", { exact: true }),
+				).toBeVisible();
+				await candidateSource.fill('print("Studio workspace 😀")');
+				await expect(
+					candidateWorkspace.getByText("Saved", { exact: true }),
+				).toBeVisible();
+			});
 		const expand = panelistWorkspace.getByRole("button", {
 			name: "Full screen",
 			exact: true,
@@ -623,8 +1136,11 @@ test("takes a candidate through both rounds and resolves a corrected hiring deci
 			.click();
 
 		const addQuestion = panelist.getByRole("button", { name: "Add question" });
+		await expect(
+			panelist.getByLabel("Question 1", { exact: true }),
+		).toHaveValue("How do you test a production rollback?");
 		await addQuestion.press("Enter");
-		const question = panelist.getByLabel("Question 1", { exact: true });
+		const question = panelist.getByLabel("Question 3", { exact: true });
 		await expect(question).toBeFocused();
 		await question.fill("What did you measure in production?");
 		await panelist
@@ -896,6 +1412,59 @@ test("takes a candidate through both rounds and resolves a corrected hiring deci
 				document.documentElement.classList.remove("dark"),
 			);
 		}
+		if (captureFixture)
+			await test.step("rejects stale selection without purging it and generates an untouched feedback draft", async () => {
+				const base = `/api/staff/my-interviews/${id}`;
+				const before = await (
+					await panelist.request.get(`${base}/evidence`)
+				).json();
+				const assessment = await (
+					await panelist.request.get(assessmentPath)
+				).json();
+				const stale = await panelist.request.post(`${assessmentPath}/submit`, {
+					headers: write,
+					data: {
+						commandId: randomUUID(),
+						draftRevision: assessment.draft.revision,
+						attemptRevision: assessment.attemptRevision,
+						evidence: { revision: before.revision - 1, include: true },
+					},
+				});
+				expect(stale.status()).toBe(409);
+				expect(await stale.json()).toMatchObject({ error: "evidence_changed" });
+				expect(
+					await (await panelist.request.get(`${base}/evidence`)).json(),
+				).toEqual(before);
+				const request = await panelist.request.post(`${base}/assistance`, {
+					headers: write,
+					data: {
+						commandId: randomUUID(),
+						task: "feedback",
+						askedIds: [before.asked[0].id],
+						segmentIds: [],
+						evidenceIds: before.selected
+							.filter(
+								(item: { content: { kind: string } }) =>
+									item.content.kind === "excerpt",
+							)
+							.map((item: { id: string }) => item.id),
+					},
+				});
+				expect(request.status()).toBe(202);
+				await expect
+					.poll(
+						async () => {
+							const latest = await (
+								await panelist.request.get(`${base}/assistance`)
+							).json();
+							return latest.requests.find(
+								(item: { task: string }) => item.task === "feedback",
+							)?.status;
+						},
+						{ timeout: 12000 },
+					)
+					.toBe("ready");
+			});
 		let committed: { payload: unknown; result: unknown } | undefined;
 		await panelist.route(`**${assessmentPath}/submit`, async (route) => {
 			const response = await route.fetch();
@@ -955,6 +1524,50 @@ test("takes a candidate through both rounds and resolves a corrected hiring deci
 		).toHaveCount(0);
 		await expect(sheet.getByText("Private questions and notes")).toHaveCount(0);
 
+		if (captureFixture)
+			await test.step("exposes only approved evidence and resolves the original code and drawing", async () => {
+				const privatePath = `/api/staff/my-interviews/${id}`;
+				expect(
+					(await panelist.request.get(`${privatePath}/evidence`)).status(),
+				).toBe(404);
+				expect(
+					(await panelist.request.get(`${privatePath}/assistance`)).status(),
+				).toBe(404);
+				const publicPath = `/api/staff/interviews/${id}/assessment`;
+				const { submitted } = await (await hr.request.get(publicPath)).json();
+				expect(submitted.approvedEvidence).toHaveLength(4);
+				const [code, board] = [citationCode, citationBoard].map((revisionId) =>
+					submitted.approvedEvidence.find(
+						(item: { content: { revisionId?: string } }) =>
+							item.content.revisionId === revisionId,
+					),
+				);
+				const openEvidence = (evidenceId: string) =>
+					hr.request.get(
+						`${publicPath}/versions/${submitted.id}/evidence/${evidenceId}`,
+					);
+				expect(await (await openEvidence(code.id)).json()).toMatchObject({
+					revisionId: citationCode,
+					payload: { source: 'print("Studio workspace 😀")' },
+				});
+				expect(await (await openEvidence(board.id)).json()).toMatchObject({
+					revisionId: citationBoard,
+					payload: { elements: expect.any(Array) },
+				});
+				await expect(
+					sheet.getByText("Reviewed Python example", { exact: true }),
+				).toBeVisible();
+				await sheet
+					.getByText("Reviewed Python example", { exact: true })
+					.click();
+				await expect(sheet.getByLabel("Source code")).toContainText(
+					'print("Studio workspace 😀")',
+				);
+				await expect(sheet.getByLabel("Source code")).toHaveAttribute(
+					"contenteditable",
+					"false",
+				);
+			});
 		await hr.goto("/staff/settings");
 		const defaultDuration = hr.getByLabel("Default duration (minutes)");
 		await expect(defaultDuration).toHaveValue("60");
@@ -1114,6 +1727,17 @@ test("takes a candidate through both rounds and resolves a corrected hiring deci
 		const acknowledge = handoff.getByRole("checkbox", {
 			name: "I’ve reviewed this L1 scorecard",
 		});
+		if (captureFixture) {
+			await expect(
+				handoff.getByText("Verify the test coverage across boundary cases.", {
+					exact: true,
+				}),
+			).toBeVisible();
+			await expect(
+				handoff.getByText("Reviewed Python example", { exact: true }),
+			).toHaveCount(0);
+		}
+
 		await expect(acknowledge).toHaveCount(0);
 		await expect(
 			l2Panelist.getByText("Validated the approach with production examples."),
@@ -1156,10 +1780,97 @@ test("takes a candidate through both rounds and resolves a corrected hiring deci
 			await expect(start).toBeEnabled({ timeout: 12_000 });
 			await start.click();
 		}
+		if (captureFixture && fixtureProject)
+			await enableFixtureCodeRun(fixtureProject, baseURL, l2Id);
 		await startL2(l2Link.href, 2);
 		await expect(
 			candidate.getByText("L2 interview", { exact: true }),
 		).toBeVisible({ timeout: 12_000 });
+		if (captureFixture)
+			await test.step("captures a shared mic and handles independent worker jobs", async () => {
+				const capturePanel = l2Panelist.getByRole("region", {
+					name: "Interview transcription",
+				});
+				const candidateControl = candidate.getByRole("region", {
+					name: "Interview transcription",
+				});
+				await expect(
+					capturePanel.getByText("Transcription is off.", { exact: true }),
+				).toBeVisible({ timeout: 12000 });
+				await expect(
+					candidateControl.getByText("Transcription is off.", { exact: true }),
+				).toBeVisible({ timeout: 12000 });
+
+				await capturePanel
+					.getByRole("button", { name: "Request transcription", exact: true })
+					.click();
+				await candidateControl
+					.getByRole("button", { name: "Agree to transcription" })
+					.click();
+				await capturePanel
+					.getByRole("button", { name: "Agree to transcription" })
+					.click();
+				await capturePanel
+					.getByRole("button", { name: "Enable microphone" })
+					.click();
+				await expect(
+					candidateControl.getByText("Shared microphone is active."),
+				).toBeVisible();
+				await expect(
+					candidateControl.getByRole("button", { name: "Enable microphone" }),
+				).toHaveCount(0);
+				expect(await fixtureTracks(candidate)).toEqual([]);
+				expect(await fixtureTracks(l2Panelist)).toEqual(["live"]);
+				const path = `/api/staff/my-interviews/${l2Id}/assistance`;
+				const workspace = candidate.getByRole("region", {
+					name: "Interview workspace",
+				});
+				if (fixtureProject)
+					await workspace
+						.getByLabel("Language")
+						.selectOption("java", { timeout: 8000 });
+				const [requested] = await Promise.all([
+					l2Panelist.request.post(path, {
+						headers: write,
+						data: {
+							commandId: randomUUID(),
+							task: "follow_up",
+							askedIds: [],
+							segmentIds: [],
+							evidenceIds: [],
+						},
+					}),
+					fixtureProject
+						? workspace
+								.getByRole("button", { name: "Run", exact: true })
+								.click({ timeout: 8000 })
+						: undefined,
+				]);
+				expect(requested.status()).toBe(202);
+				await expect
+					.poll(
+						async () => {
+							const state = await (await l2Panelist.request.get(path)).json();
+							return state.requests[0]?.status;
+						},
+						{ timeout: 12000 },
+					)
+					.toBe("ready");
+				if (fixtureProject)
+					await expect(
+						workspace.getByRole("region", { name: "Console" }),
+					).toContainText("Hello, world!", { timeout: 16000 });
+				await expect(
+					capturePanel.getByLabel("Private live captions"),
+				).toContainText("I would test the result", { timeout: 12000 });
+				await capturePanel
+					.getByRole("button", { name: "Stop transcription" })
+					.click();
+				await expect
+					.poll(() => fixtureTracks(l2Panelist), { timeout: 6000 })
+					.toEqual(["ended"]);
+			});
+
 		const headerEnd = l2Panelist
 			.locator("header")
 			.filter({

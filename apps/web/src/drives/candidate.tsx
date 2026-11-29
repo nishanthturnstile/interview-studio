@@ -4,7 +4,7 @@ import {
 	candidateSchema,
 } from "@studio/contracts";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ClipboardCheck } from "lucide-react";
+import { Check, ChevronDown, ClipboardCheck } from "lucide-react";
 import {
 	type FormEvent,
 	type ReactNode,
@@ -23,8 +23,8 @@ import {
 } from "@/components/ui/collapsible";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Separator } from "@/components/ui/separator";
 import { invalidateHrInterviews } from "../interviews/hr-queries";
+import { PreparationStatusPanel, usePreparation } from "../preparation/status";
 import {
 	type DriveRequest,
 	DriveRequestError,
@@ -60,7 +60,7 @@ function ReviewDisclosure({
 					<Button
 						size="sm"
 						variant="ghost"
-						className="group w-full justify-between px-2.5"
+						className="group w-full justify-between px-1 text-left"
 					/>
 				}
 			>
@@ -70,10 +70,47 @@ function ReviewDisclosure({
 					className="text-muted-foreground group-aria-expanded:rotate-180"
 				/>
 			</CollapsibleTrigger>
-			<CollapsibleContent className="px-2.5 pt-1 pb-3">
+			<CollapsibleContent className="px-1 pt-1 pb-3">
 				{children}
 			</CollapsibleContent>
 		</Collapsible>
+	);
+}
+
+export function CandidateSourceText({ candidate }: { candidate: Candidate }) {
+	const suggestions = candidate.suggestions;
+	const fields = [
+		["Name", suggestions?.name],
+		["Email", suggestions?.email],
+		[
+			"Experience",
+			suggestions?.years != null ? `${suggestions.years} years` : undefined,
+		],
+	] as const;
+	const extracted = fields.filter(([, value]) => Boolean(value));
+	if (!extracted.length && !candidate.extractedText) return null;
+	return (
+		<div className="min-w-0 divide-y border-y">
+			{extracted.length > 0 && (
+				<ReviewDisclosure label="Extraction suggestions">
+					<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm [overflow-wrap:anywhere]">
+						{extracted.map(([label, value]) => (
+							<div key={label} className="col-span-2 grid grid-cols-subgrid">
+								<dt className="text-muted-foreground">{label}</dt>
+								<dd>{value}</dd>
+							</div>
+						))}
+					</dl>
+				</ReviewDisclosure>
+			)}
+			{candidate.extractedText && (
+				<ReviewDisclosure label="Extracted text">
+					<div className="max-h-60 overflow-y-auto overscroll-contain rounded-md border bg-card px-3 py-2 text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
+						{candidate.extractedText}
+					</div>
+				</ReviewDisclosure>
+			)}
+		</div>
 	);
 }
 
@@ -94,6 +131,24 @@ export function CandidateEditor({
 }) {
 	const id = useId();
 	const queryClient = useQueryClient();
+	const preparationPath = `/staff/drives/${driveId}/candidates/${candidate.id}/preparation`;
+	const preparation = usePreparation(
+		preparationPath,
+		candidate.reviewState === "draft",
+	);
+	const original = useRef(candidate.extractedText);
+	const { refetch: refreshPreparation } = preparation.query;
+	useEffect(() => {
+		if (
+			candidate.reviewState !== "draft" ||
+			original.current === candidate.extractedText
+		)
+			return;
+		original.current = candidate.extractedText;
+		void refreshPreparation();
+	}, [candidate.extractedText, candidate.reviewState, refreshPreparation]);
+	const proposal = preparation.query.data?.proposal;
+	const aiValues = proposal?.task === "profile" ? proposal.values : undefined;
 	const nameInput = useRef<HTMLInputElement>(null);
 	const [draft, setDraft] = useState<ReturnType<typeof fields>>();
 	const [revision, setRevision] = useState<number>();
@@ -201,14 +256,13 @@ export function CandidateEditor({
 	}
 
 	const suggestions = candidate.suggestions;
-	const hasSuggestions = suggestions && Object.keys(suggestions).length > 0;
 	const canFill =
 		suggestions &&
 		((!values.name && suggestions.name) ||
 			(!values.email && suggestions.email) ||
 			(!values.years && suggestions.years != null));
 	return (
-		<div className="flex flex-col gap-3">
+		<div className="flex min-w-0 flex-col gap-4">
 			{candidate.reviewState === "duplicate" ? (
 				<p className="flex flex-wrap items-center gap-2 text-sm [overflow-wrap:anywhere]">
 					<Badge variant="secondary">Duplicate</Badge> {candidate.name}{" "}
@@ -224,7 +278,9 @@ export function CandidateEditor({
 					}}
 				>
 					<div className="flex flex-wrap items-center justify-between gap-2">
-						<h3 className="text-base font-semibold">Candidate record</h3>
+						<h3 className="text-xl leading-tight font-semibold tracking-tight">
+							Candidate record
+						</h3>
 						<Badge
 							variant={
 								dirty
@@ -237,6 +293,83 @@ export function CandidateEditor({
 							{dirty ? "Unsaved changes" : reviewLabel[candidate.reviewState]}
 						</Badge>
 					</div>
+					{candidate.reviewState === "draft" && (
+						<div className="rounded-lg bg-info/45 [&>section]:rounded-lg [&>section]:border-info [&>section]:bg-transparent">
+							<PreparationStatusPanel
+								label="AI candidate suggestions"
+								preparation={preparation}
+							>
+								{aiValues && (
+									<ul className="divide-y divide-border">
+										{(["name", "email", "years"] as const).map((field) => {
+											const proposed = aiValues[field];
+											if (proposed == null) return null;
+											const label = {
+												name: "name",
+												email: "email",
+												years: "years of experience",
+											}[field];
+											const current = values[field];
+											const matches = current.trim() === String(proposed);
+											return (
+												<li
+													key={field}
+													className="grid min-w-0 items-start gap-2 py-2 text-sm @min-[30rem]/candidate:grid-cols-[minmax(0,1fr)_auto]"
+												>
+													<div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
+														<p className="font-semibold capitalize">{label}</p>
+														<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 text-xs leading-normal">
+															<dt className="text-muted-foreground">
+																In editor
+															</dt>
+															<dd>{current || "Empty"}</dd>
+															<dt className="text-muted-foreground">
+																Proposed
+															</dt>
+															<dd className="font-medium">
+																{proposed}
+																{field === "years" && " years"}
+															</dd>
+														</dl>
+													</div>
+													{matches ? (
+														<span className="flex items-center gap-1 text-xs font-medium text-info-foreground">
+															<Check aria-hidden="true" className="size-3.5" />{" "}
+															Matches editor
+														</span>
+													) : (
+														<Button
+															type="button"
+															size="sm"
+															variant="outline"
+															className="h-auto min-h-9 justify-self-start whitespace-normal"
+															disabled={pending}
+															onClick={() => {
+																edit({ ...values, [field]: String(proposed) });
+																document
+																	.getElementById(`${id}-${field}`)
+																	?.focus();
+															}}
+														>
+															Use suggested {label}
+														</Button>
+													)}
+												</li>
+											);
+										})}
+										{Object.values(aiValues).every(
+											(value) => value === null,
+										) && (
+											<li className="py-2 text-sm text-muted-foreground">
+												No supported candidate details were found.
+											</li>
+										)}
+									</ul>
+								)}
+							</PreparationStatusPanel>
+						</div>
+					)}
+
 					<FieldGroup className="grid gap-3 @min-[23rem]/candidate:grid-cols-[minmax(0,1fr)_9rem]">
 						<Field
 							className="@min-[23rem]/candidate:col-span-2"
@@ -312,29 +445,44 @@ export function CandidateEditor({
 						</Button>
 					)}
 
-					<div className="flex flex-wrap gap-2">
-						<Button type="submit" size="sm" disabled={pending || !dirty}>
-							{candidate.reviewState === "draft"
-								? "Save draft"
-								: "Save candidate"}
-						</Button>
+					<div className="space-y-2 border-t pt-4">
 						{candidate.reviewState === "draft" && (
-							<Button
-								type="button"
-								size="sm"
-								variant="outline"
-								disabled={pending || dirty || !hasSavedIdentity}
-								onClick={() => void submit("confirm")}
-							>
-								Confirm candidate
-							</Button>
+							<p className="text-sm leading-relaxed text-muted-foreground">
+								{dirty
+									? "Save your edits before confirming."
+									: hasSavedIdentity
+										? "Confirm to make this candidate eligible for scheduling."
+										: "Save a name and email to confirm this candidate."}
+							</p>
 						)}
+						<div className="flex flex-wrap gap-2">
+							<Button
+								type="submit"
+								size="sm"
+								variant={
+									!dirty && candidate.reviewState === "draft"
+										? "outline"
+										: "default"
+								}
+								disabled={pending || !dirty}
+							>
+								{candidate.reviewState === "draft"
+									? "Save draft"
+									: "Save candidate"}
+							</Button>
+							{candidate.reviewState === "draft" && (
+								<Button
+									type="button"
+									size="sm"
+									variant={!dirty && hasSavedIdentity ? "default" : "outline"}
+									disabled={pending || dirty || !hasSavedIdentity}
+									onClick={() => void submit("confirm")}
+								>
+									Confirm candidate
+								</Button>
+							)}
+						</div>
 					</div>
-					{candidate.reviewState === "draft" && !hasSavedIdentity && (
-						<p className="text-xs text-muted-foreground">
-							Save a name and email to confirm this candidate.
-						</p>
-					)}
 				</form>
 			)}
 			{problem && (
@@ -384,42 +532,6 @@ export function CandidateEditor({
 				<p role="status" className="text-sm">
 					{notice}
 				</p>
-			)}
-			{(hasSuggestions || candidate.extractedText) && (
-				<div>
-					<Separator className="mb-1" />
-					{hasSuggestions && (
-						<ReviewDisclosure label="Extraction suggestions">
-							<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm [overflow-wrap:anywhere]">
-								{suggestions.name && (
-									<>
-										<dt className="text-muted-foreground">Name</dt>
-										<dd>{suggestions.name}</dd>
-									</>
-								)}
-								{suggestions.email && (
-									<>
-										<dt className="text-muted-foreground">Email</dt>
-										<dd>{suggestions.email}</dd>
-									</>
-								)}
-								{suggestions.years != null && (
-									<>
-										<dt className="text-muted-foreground">Experience</dt>
-										<dd>{suggestions.years} years</dd>
-									</>
-								)}
-							</dl>
-						</ReviewDisclosure>
-					)}
-					{candidate.extractedText && (
-						<ReviewDisclosure label="Extracted text">
-							<div className="max-h-60 overflow-y-auto overscroll-contain rounded-lg bg-muted p-3 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
-								{candidate.extractedText}
-							</div>
-						</ReviewDisclosure>
-					)}
-				</div>
 			)}
 		</div>
 	);

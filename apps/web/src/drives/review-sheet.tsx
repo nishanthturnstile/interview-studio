@@ -34,7 +34,7 @@ import {
 	SheetTitle,
 } from "@/components/ui/sheet";
 import { type DriveRequest, documentListSchema, requestMessage } from "./api";
-import { CandidateEditor } from "./candidate";
+import { CandidateEditor, CandidateSourceText } from "./candidate";
 import { DocumentHeader, isPending } from "./document";
 import { ResumeViewer } from "./resume-document";
 
@@ -132,39 +132,57 @@ const CandidateDetails = memo(function CandidateDetails({
 	return (
 		<div
 			className={cn(
-				"grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)]",
-				previewOpen && "lg:grid-cols-[minmax(0,1.55fr)_minmax(22rem,1fr)]",
+				"grid min-h-0 min-w-0 flex-1 lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden",
+				previewOpen
+					? "grid-rows-[minmax(0,1fr)] overflow-hidden lg:grid-cols-[minmax(0,1.55fr)_minmax(22rem,1fr)]"
+					: "content-start overflow-y-auto overscroll-contain lg:grid-cols-[minmax(17rem,0.7fr)_minmax(0,1fr)] lg:content-stretch",
 			)}
 		>
-			{previewOpen && (
+			{previewOpen ? (
 				<ResumeViewer
 					driveId={driveId}
 					document={document}
 					onClose={onHidePreview}
 					closeButton={backButton}
 				/>
+			) : (
+				<section
+					aria-label="Resume source"
+					className="min-h-0 min-w-0 space-y-4 border-b bg-muted/45 px-4 py-4 sm:px-6 lg:overflow-y-auto lg:border-r lg:border-b-0 lg:py-6"
+				>
+					<div>
+						<h3 className="text-xl leading-tight font-semibold tracking-tight">
+							Resume source
+						</h3>
+						<p className="mt-1 max-w-[34ch] text-sm leading-relaxed text-muted-foreground">
+							Check the original before saving candidate details.
+						</p>
+					</div>
+					<DocumentHeader
+						driveId={driveId}
+						document={document}
+						preview={
+							<Button
+								ref={previewButton}
+								size="sm"
+								variant="outline"
+								onClick={onShowPreview}
+							>
+								<Eye aria-hidden="true" /> View resume
+							</Button>
+						}
+					/>
+					{detail && <CandidateSourceText candidate={detail} />}
+				</section>
 			)}
 			<section
 				ref={scrollPane}
 				aria-label="Candidate details"
 				className={cn(
-					"@container/candidate min-h-0 min-w-0 flex-col gap-4 overflow-y-auto overscroll-contain bg-card px-4 py-4 sm:px-6 sm:py-5",
+					"@container/candidate min-h-0 min-w-0 flex-col gap-4 bg-card px-4 py-4 sm:px-6 lg:overflow-y-auto lg:overscroll-contain lg:py-6",
 					previewOpen ? "hidden lg:flex" : "flex",
 				)}
 			>
-				<DocumentHeader
-					driveId={driveId}
-					document={document}
-					compact={previewOpen}
-					showDownload={!previewOpen}
-					preview={
-						!previewOpen && (
-							<Button ref={previewButton} size="sm" onClick={onShowPreview}>
-								<Eye aria-hidden="true" /> View resume
-							</Button>
-						)
-					}
-				/>
 				{error && (
 					<Alert variant="destructive">
 						<AlertTitle>{error}</AlertTitle>
@@ -322,16 +340,16 @@ export const ReviewSheet = memo(function ReviewSheet({
 				finalFocus={returnFocus}
 				initialFocus={title}
 				className={cn(
-					"gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl",
+					"gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl data-[side=right]:lg:max-w-[min(96vw,72rem)]",
 					previewOpen && "data-[side=right]:lg:max-w-[min(96vw,88rem)]",
 				)}
 			>
-				<SheetHeader className="min-h-16 shrink-0 justify-center gap-0.5 border-b px-4 py-3 pr-16 sm:px-6 sm:pr-16">
+				<SheetHeader className="min-h-16 shrink-0 justify-center gap-1 border-b bg-card px-4 py-3 pr-16 sm:px-6 sm:pr-16">
 					<SheetTitle className="sr-only">Review candidate</SheetTitle>
 					<h2
 						ref={title}
 						tabIndex={-1}
-						className="truncate text-lg font-semibold outline-none"
+						className="truncate text-xl leading-tight font-semibold tracking-tight outline-none sm:text-2xl"
 						title={identity}
 					>
 						{identity || "Review candidate"}

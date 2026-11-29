@@ -4,6 +4,15 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { createApp } from "./app.ts";
+import {
+	captureRetentionDays,
+	configuredSpeech,
+	interviewFeatureMode,
+} from "./capture/config.ts";
+import { captureHttp } from "./capture/http.ts";
+import { CaptureRelay } from "./capture/relay.ts";
+import { sweepCaptureRetention } from "./capture/retention.ts";
+import { captureStore, reconcileCaptureEpochs } from "./capture/store.ts";
 import { databaseUrl, db, pool } from "./database.ts";
 import { sweepOriginals } from "./drives/cleanup.ts";
 import { driveRoutes } from "./drives/routes.ts";
@@ -66,20 +75,45 @@ async function sweep() {
 				"Interview admission sweep failed",
 			);
 		}
+		try {
+			await sweepCaptureRetention(db);
+		} catch (error) {
+			logger.warn(
+				{ errorClass: errorClass(error) },
+				"Interview content sweep failed",
+			);
+		}
+
 		await delay(15_000, undefined, { signal: cleanup.signal }).catch(
 			() => undefined,
 		);
 	} while (!cleanup.signal.aborted);
 }
+const captureRecords = captureStore(
+	db,
+	interviewConfig,
+	captureRetentionDays(process.env),
+);
+await reconcileCaptureEpochs(db, captureRecords);
+const speech = configuredSpeech(process.env);
+const relay = speech ? new CaptureRelay(captureRecords, speech) : undefined;
+const capture = captureHttp(
+	captureRecords,
+	relay,
+	staffSettings.trustedOrigins,
+	interviewFeatureMode(process.env.STUDIO_CAPTURE_MODE),
+);
 const sweeping = sweep();
-const live = new WorkspaceLive(databaseUrl);
+const live = new WorkspaceLive(databaseUrl, (signal) => relay?.recheck(signal));
 const staff = staffRoutes(
 	db,
 	staffSettings,
 	auth,
-	driveRoutes(db, boss),
+	driveRoutes(db, boss, staffSettings.domains),
 	interviewStaffRoutes(db, interviewConfig, {
 		live,
+		boss,
+		capture,
 		trustedOrigins: staffSettings.trustedOrigins,
 	}),
 );
@@ -116,6 +150,7 @@ const app = createApp(
 		mailer.deliver,
 		live,
 		boss,
+		capture,
 	),
 );
 
@@ -175,8 +210,10 @@ const server = serve(
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
 	process.once(signal, () => {
 		cleanup.abort();
+		const stopCapture = relay?.close();
 		const stopLive = live.stop();
 		server.close(async () => {
+			await stopCapture;
 			await stopLive;
 			await sweeping;
 			await boss.stop();

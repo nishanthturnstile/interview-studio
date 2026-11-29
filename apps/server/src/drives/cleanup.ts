@@ -1,6 +1,8 @@
 import { DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { errorClass, logger } from "../logger.ts";
+import { retirePreparation } from "../preparation/retire.ts";
+import { preparationRequest } from "../preparation/schema.ts";
 import { s3, storage } from "../storage.ts";
 import type { Database } from "./queries.ts";
 import { drive, driveCandidate, driveDocument } from "./schema.ts";
@@ -47,6 +49,8 @@ export async function sweepOriginals(database: Database, signal: AbortSignal) {
 					uploadState: "cleanup",
 					parseAfter: null,
 					parseClaim: null,
+					suggestions: null,
+					extractedText: null,
 					cleanupAfter: sql`clock_timestamp() + interval '45 seconds'`,
 				})
 				.where(
@@ -61,7 +65,18 @@ export async function sweepOriginals(database: Database, signal: AbortSignal) {
 					attempt: driveDocument.attempt,
 					objectKey: driveDocument.objectKey,
 				});
-			if (claim) claimed.push(claim);
+			if (claim) {
+				await retirePreparation(
+					tx,
+					and(
+						eq(preparationRequest.driveId, row.driveId),
+						sql`(${preparationRequest.sourceVersions}->'resume'->>'id' = ${row.id}
+						or ${preparationRequest.sourceVersions}->'job'->>'id' = ${row.id})`,
+					),
+					{ status: "source_changed" },
+				);
+				claimed.push(claim);
+			}
 		}
 		return claimed;
 	});

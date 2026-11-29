@@ -10,7 +10,9 @@ export const smokeFixture = pgTable("smoke_fixture", {
 	sha256: text().notNull(),
 });
 
+export * from "./capture/schema.ts";
 export * from "./drives/schema.ts";
 export * from "./interviews/schema.ts";
+export * from "./preparation/schema.ts";
 export * from "./staff/auth-schema.ts";
 export * from "./staff/role-schema.ts";

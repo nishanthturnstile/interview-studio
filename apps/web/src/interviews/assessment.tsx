@@ -10,7 +10,7 @@ import {
 	type Round,
 } from "@studio/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { LockKeyhole, Plus, Trash2 } from "lucide-react";
+import { LockKeyhole } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -29,8 +29,10 @@ import {
 	AssessmentVersionHistory,
 } from "./assessment-versions";
 import { InterviewAlert, InterviewLoading } from "./display";
+import { InterviewEvidencePanel, useInterviewEvidence } from "./evidence-panel";
 import { FeedbackCorrection } from "./feedback-correction";
 import { invalidateHrInterviews } from "./hr-queries";
+import { PrivateQuestions } from "./preparation-questions";
 import {
 	limitText,
 	ScorecardDecisionBadge,
@@ -115,7 +117,10 @@ export function HrScorecard({
 							<ScorecardSummary {...scorecard} />
 						) : (
 							<>
-								<SubmittedScorecard {...scorecard} />
+								<SubmittedScorecard
+									{...scorecard}
+									evidencePath={`${path}/versions/${scorecard.submitted.id}`}
+								/>
 								<AssessmentVersionHistory
 									path={path}
 									queryKey={queryKey}
@@ -167,6 +172,7 @@ export function PanelistAssessment({
 	level,
 	scheduled,
 	attemptRevision,
+	evidenceJump = 0,
 	onSubmitted,
 }: {
 	roundId: string;
@@ -174,6 +180,7 @@ export function PanelistAssessment({
 	level: Round;
 	scheduled: boolean;
 	attemptRevision: number;
+	evidenceJump?: number;
 	onSubmitted: () => void;
 }) {
 	const client = useQueryClient();
@@ -212,32 +219,37 @@ export function PanelistAssessment({
 		if (assessedRevision !== undefined && assessedRevision < attemptRevision)
 			void refetch();
 	}, [assessedRevision, attemptRevision, refetch]);
-	if (view?.status === "unavailable") return null;
-	const scheduledHandoff = scheduled ? view?.l1Handoff : undefined;
+	if (view?.status === "unavailable" && !scheduled) return null;
+	const scheduledHandoff =
+		scheduled && !view?.draft ? view?.l1Handoff : undefined;
 	const heading = (
 		<h2 className="text-xl font-bold tracking-tight">
 			{scheduled
-				? "L1 handoff"
+				? "Interview preparation"
 				: level === "l2"
 					? "L2 manual assessment"
 					: "Manual assessment"}
 		</h2>
 	);
-	const editor = !scheduled && view?.criteria && view.draft && (
+	const editor = view?.criteria && view.draft && (
 		<AssessmentEditor
 			view={view}
 			level={level}
 			path={path}
+			preparationPath={`/staff/my-interviews/${roundId}/preparation`}
+			staffId={staffId}
+			scheduled={scheduled}
 			queryKey={queryKey}
 			criteria={view.criteria}
 			draft={view.draft}
 			heading={heading}
+			evidenceJump={evidenceJump}
 			onSubmitted={onSubmitted}
 		/>
 	);
 	return (
 		<div className="flex min-w-0 flex-col gap-4 [&_:is(input,select,textarea,button)]:scroll-mb-32">
-			{!scheduledHandoff && !editor && heading}
+			{!editor && heading}
 			{request.error && <InterviewAlert error={request.error} />}
 			{!view && !request.error && <InterviewLoading />}
 			{(view?.status === "initialize" ||
@@ -259,7 +271,19 @@ export function PanelistAssessment({
 				</Alert>
 			)}
 			{scheduledHandoff && <PanelistHandoff handoff={scheduledHandoff} />}
+			{scheduled && view?.status === "unavailable" && (
+				<p className="text-sm text-muted-foreground">
+					Question editing will be available once this assessment is
+					initialized.
+				</p>
+			)}
 			{editor}
+			{!editor && view?.criteria && view.submitted?.expired && (
+				<SubmittedScorecard
+					criteria={view.criteria}
+					submitted={view.submitted}
+				/>
+			)}
 		</div>
 	);
 }
@@ -268,19 +292,27 @@ function AssessmentEditor({
 	view,
 	level,
 	path,
+	preparationPath,
+	staffId,
+	scheduled,
 	queryKey,
 	criteria,
 	draft,
 	heading,
+	evidenceJump,
 	onSubmitted,
 }: {
 	view: AssessmentView;
 	level: Round;
 	path: string;
+	preparationPath: string;
+	staffId: string;
+	scheduled: boolean;
 	queryKey: string[];
 	criteria: AssessmentCriteria;
 	draft: NonNullable<AssessmentView["draft"]>;
 	heading: ReactNode;
+	evidenceJump: number;
 	onSubmitted: () => void;
 }) {
 	const client = useQueryClient();
@@ -298,9 +330,19 @@ function AssessmentEditor({
 	const submitKey = useCommandKey();
 	const resultFocus = useRef<HTMLHeadingElement>(null);
 	const submittedHere = useRef(false);
-	const questionFocus = useRef<string>(null);
 	const prefix = useId();
 	const content = edits?.content ?? draft.content;
+	const editing = scheduled ? view.canPrepareQuestions : view.canEdit;
+	const roundPath = path.replace(/\/assessment$/, "");
+	const evidenceAnchor = `interview-evidence-${roundPath.split("/").at(-1)}`;
+	const [revealFeedback, setRevealFeedback] = useState<{ skillId: string }>();
+	const evidence = useInterviewEvidence(
+		roundPath,
+		staffId,
+		!scheduled && view.canEdit,
+	);
+	const [includeEvidence, setIncludeEvidence] = useState(true);
+	const selected = evidence.error ? undefined : evidence.data;
 	const stale = edits !== undefined && edits.revision !== draft.revision;
 	const handoff = view.l1Handoff;
 	const handoffVersionId = handoff?.submitted.id;
@@ -315,15 +357,17 @@ function AssessmentEditor({
 		: edits
 			? "Unsaved changes"
 			: notice || (draft.updatedAt ? "Draft saved" : "Draft not yet saved");
-	const submissionHint = !view.canSubmit
-		? "End the interview to submit feedback."
-		: !handoffAcknowledged
-			? "Acknowledge the L1 scorecard before submitting."
-			: !complete
-				? "Rate every skill and add a decision and rationale."
-				: edits
-					? "Save your draft before submitting."
-					: "Ready to submit";
+	const submissionHint = scheduled
+		? "Questions are saved to this attempt."
+		: !view.canSubmit
+			? "End the interview to submit feedback."
+			: !handoffAcknowledged
+				? "Acknowledge the L1 scorecard before submitting."
+				: !complete
+					? "Rate every skill and add a decision and rationale."
+					: edits
+						? "Save your draft before submitting."
+						: "Ready to submit";
 
 	function edit(update: (previous: AssessmentDraft) => AssessmentDraft) {
 		setEdits((previous) => ({
@@ -332,12 +376,6 @@ function AssessmentEditor({
 		}));
 		setNotice("");
 	}
-	useEffect(() => {
-		if (questionFocus.current) {
-			document.getElementById(`${prefix}-${questionFocus.current}`)?.focus();
-			questionFocus.current = null;
-		}
-	});
 	useEffect(() => {
 		if (submittedHere.current && view.submitted) {
 			submittedHere.current = false;
@@ -367,7 +405,7 @@ function AssessmentEditor({
 			});
 	}
 	async function save() {
-		if (!edits || stale || busy || !view.canEdit) return;
+		if (!edits || stale || busy || !editing) return;
 		const parsed = assessmentDraftSchema.safeParse(content);
 		if (!parsed.success) {
 			setError(new InterviewRequestError(400, { error: "invalid_input" }));
@@ -376,10 +414,21 @@ function AssessmentEditor({
 		setBusy("save");
 		setError(undefined);
 		try {
-			await interviewRequest(`${path}/draft`, interviewResultSchema, {
-				method: "PATCH",
-				data: saveKey({ draftRevision: edits.revision, content: parsed.data }),
-			});
+			await interviewRequest(
+				scheduled ? `${preparationPath}/questions` : `${path}/draft`,
+				interviewResultSchema,
+				{
+					method: "PATCH",
+					data: saveKey(
+						scheduled
+							? {
+									draftRevision: edits.revision,
+									questions: parsed.data.questions,
+								}
+							: { draftRevision: edits.revision, content: parsed.data },
+					),
+				},
+			);
 			await client.cancelQueries({ queryKey });
 			const revision = edits.revision + 1;
 			client.setQueryData<AssessmentView>(queryKey, (current) => {
@@ -394,7 +443,7 @@ function AssessmentEditor({
 			setEdits((current) =>
 				!current || current === edits ? undefined : { ...current, revision },
 			);
-			setNotice("Draft saved");
+			setNotice(scheduled ? "Questions saved" : "Draft saved");
 		} catch (problem) {
 			handleWriteError(problem);
 		} finally {
@@ -414,12 +463,20 @@ function AssessmentEditor({
 					draftRevision: draft.revision,
 					attemptRevision: view.attemptRevision,
 					reviewedL1VersionId: handoffVersionId,
+					evidence: selected?.selected.length
+						? { revision: selected.revision, include: includeEvidence }
+						: undefined,
 				}),
 			});
 		} catch (problem) {
 			handleWriteError(problem);
 		} finally {
-			await client.invalidateQueries({ queryKey });
+			await Promise.all([
+				client.invalidateQueries({ queryKey }),
+				client.invalidateQueries({
+					queryKey: ["interview-evidence", staffId, roundPath],
+				}),
+			]);
 			setBusy(undefined);
 		}
 	}
@@ -486,7 +543,11 @@ function AssessmentEditor({
 					<h3 className="font-semibold" tabIndex={-1} ref={resultFocus}>
 						Submitted scorecard
 					</h3>
-					<SubmittedScorecard criteria={criteria} submitted={view.submitted} />
+					<SubmittedScorecard
+						criteria={criteria}
+						submitted={view.submitted}
+						evidencePath={`${path}/versions/${view.submitted.id}`}
+					/>
 					<AssessmentVersionHistory
 						path={path}
 						queryKey={queryKey}
@@ -530,9 +591,9 @@ function AssessmentEditor({
 					)}
 				</section>
 			)}
-			{!view.canEdit ? (
+			{!editing ? (
 				<>
-					{!view.submitted && draft.updatedAt && (
+					{!scheduled && !view.submitted && draft.updatedAt && (
 						<section
 							aria-labelledby={`${prefix}-saved-scorecard`}
 							className="flex min-w-0 flex-col gap-2"
@@ -553,45 +614,52 @@ function AssessmentEditor({
 					</details>
 				</>
 			) : (
-				<div className="grid min-w-0 items-start gap-4 @min-[47rem]/round:grid-cols-[minmax(0,1fr)_minmax(17rem,0.48fr)] sm:gap-5">
-					<ScorecardInputs
-						criteria={criteria}
-						level={level}
-						content={content}
-						disabled={busy === "submit"}
-						onChange={(change) =>
-							edit((current) => ({ ...current, ...change(current) }))
-						}
-					/>
-					<fieldset
-						aria-labelledby={`${prefix}-private-work`}
-						disabled={busy === "submit"}
-						className="min-w-0 rounded-xl border bg-card"
-					>
-						<div className="border-b px-4 py-3.5 sm:px-5">
-							<h3
-								id={`${prefix}-private-work`}
-								className="flex items-center gap-2 font-semibold"
-							>
-								<LockKeyhole
-									className="size-4 shrink-0 text-muted-foreground"
-									aria-hidden="true"
-								/>
-								Private questions and notes
-							</h3>
-							<p className="mt-1 text-sm text-muted-foreground">
-								Visible only to you.
-							</p>
-						</div>
-						<div className="space-y-4 px-4 py-4 sm:px-5">
-							<Field className="gap-2">
+				<fieldset
+					id="interview-questions"
+					tabIndex={-1}
+					aria-labelledby={`${prefix}-private-work`}
+					disabled={busy === "submit"}
+					className="min-w-0 scroll-mt-6 rounded-xl border bg-card"
+				>
+					<div className="border-b bg-muted/35 px-4 py-3.5 sm:px-6">
+						<h3
+							id={`${prefix}-private-work`}
+							className="flex items-center gap-2 text-base font-semibold tracking-tight"
+						>
+							<LockKeyhole
+								className="size-4 shrink-0 text-muted-foreground"
+								aria-hidden="true"
+							/>
+							{scheduled ? "Private questions" : "Private questions and notes"}
+						</h3>
+						<p className="mt-1 text-sm text-muted-foreground">
+							Build the question plan for this interview. Keep notes here as you
+							go.
+						</p>
+					</div>
+					<div className="space-y-4 px-4 py-4 sm:px-5">
+						<PrivateQuestions
+							questions={content.questions}
+							preparationPath={preparationPath}
+							staffId={staffId}
+							attemptRevision={view.attemptRevision}
+							disabled={busy === "submit"}
+							onChange={(update) =>
+								edit((current) => ({
+									...current,
+									questions: update(current.questions),
+								}))
+							}
+						/>
+						{!scheduled && (
+							<Field className="gap-2 border-t border-border pt-4">
 								<FieldLabel htmlFor={`${prefix}-notes`}>
 									Private notes
 								</FieldLabel>
 								<Textarea
 									id={`${prefix}-notes`}
 									className="field-sizing-fixed resize-y"
-									rows={6}
+									rows={3}
 									maxLength={32_000}
 									value={content.notes}
 									onChange={(event) => {
@@ -600,73 +668,101 @@ function AssessmentEditor({
 									}}
 								/>
 							</Field>
-							{content.questions.map((question, index) => (
-								<Field key={question.id}>
-									<FieldLabel htmlFor={`${prefix}-${question.id}`}>
-										Question {index + 1}
-									</FieldLabel>
-									<div className="flex items-start gap-2">
-										<Textarea
-											id={`${prefix}-${question.id}`}
-											className="min-w-0 field-sizing-fixed resize-y"
-											rows={2}
-											maxLength={1_000}
-											value={question.text}
-											onChange={(event) => {
-												const text = limitText(event.target.value, 500);
-												edit((current) => ({
-													...current,
-													questions: current.questions.map((row) =>
-														row.id === question.id ? { ...row, text } : row,
-													),
-												}));
-											}}
-										/>
-										<Button
-											type="button"
-											variant="ghost"
-											size="icon-sm"
-											aria-label={`Remove question ${index + 1}`}
-											onClick={() => {
-												const next =
-													content.questions[index + 1] ??
-													content.questions[index - 1];
-												questionFocus.current = next?.id ?? "add-question";
-												edit((current) => ({
-													...current,
-													questions: current.questions.filter(
-														({ id }) => id !== question.id,
-													),
-												}));
-											}}
-										>
-											<Trash2 />
-										</Button>
-									</div>
-								</Field>
-							))}
-							<Button
-								id={`${prefix}-add-question`}
-								variant="outline"
-								size="sm"
-								disabled={content.questions.length >= 50}
-								onClick={() => {
-									const id = crypto.randomUUID();
-									questionFocus.current = id;
-									edit((current) => ({
-										...current,
-										questions: [...current.questions, { id, text: "" }],
-									}));
-								}}
-							>
-								<Plus />
-								Add question
-							</Button>
-						</div>
-					</fieldset>
-				</div>
+						)}
+					</div>
+				</fieldset>
 			)}
-			{!view.canEdit && edits && (
+			{!scheduled && view.canEdit && !selected && (
+				<section
+					id={evidenceAnchor}
+					aria-label="Private transcript and evidence"
+					tabIndex={-1}
+					className="scroll-mt-24 space-y-2 rounded-xl border bg-card px-4 py-3 sm:px-5"
+				>
+					<h3 className="font-semibold">Private transcript and evidence</h3>
+					{evidence.error ? (
+						<>
+							<InterviewAlert error={evidence.error} />
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								onClick={() => void evidence.refetch()}
+							>
+								Reload evidence
+							</Button>
+						</>
+					) : (
+						<InterviewLoading />
+					)}
+				</section>
+			)}
+			{!scheduled && view.canEdit && selected && (
+				<InterviewEvidencePanel
+					roundPath={roundPath}
+					anchorId={evidenceAnchor}
+					jump={evidenceJump}
+					staffId={staffId}
+					level={level}
+					questions={draft.content.questions}
+					criteria={criteria}
+					current={selected}
+					disabled={busy === "submit"}
+					onApplyFeedback={(skillId, text) => {
+						setRevealFeedback({ skillId });
+						edit((current) => {
+							const prior = current.ratings.find(
+								(item) => item.skillId === skillId,
+							);
+							if (prior?.feedback.split("\n\n").includes(text)) return current;
+							const feedback = limitText(
+								prior?.feedback ? `${prior.feedback}\n\n${text}` : text,
+								500,
+							);
+							return {
+								...current,
+								ratings: prior
+									? current.ratings.map((item) =>
+											item.skillId === skillId ? { ...item, feedback } : item,
+										)
+									: [...current.ratings, { skillId, rating: null, feedback }],
+							};
+						});
+					}}
+				/>
+			)}
+			{editing && !scheduled && (
+				<section
+					id="scorecard-editor"
+					aria-label="Edit scorecard"
+					tabIndex={-1}
+					className="min-w-0 scroll-mt-6"
+				>
+					<ScorecardInputs
+						criteria={criteria}
+						level={level}
+						content={content}
+						revealFeedback={revealFeedback}
+						disabled={busy === "submit"}
+						onChange={(change) =>
+							edit((current) => ({ ...current, ...change(current) }))
+						}
+					/>
+				</section>
+			)}
+			{view.canSubmit && !!selected?.selected.length && (
+				<label className="flex items-center gap-2 text-sm">
+					<input
+						type="checkbox"
+						checked={includeEvidence}
+						disabled={busy === "submit"}
+						onChange={(event) => setIncludeEvidence(event.target.checked)}
+					/>
+					Include {selected.selected.length} approved evidence items in this
+					scorecard
+				</label>
+			)}
+			{!editing && edits && (
 				<details className="min-w-0 space-y-2 rounded-md border px-3 py-2">
 					<summary className="cursor-pointer font-medium">
 						Your unsaved changes
@@ -678,7 +774,7 @@ function AssessmentEditor({
 			{error !== undefined && !view.submitted && !stale && (
 				<InterviewAlert error={error} />
 			)}
-			{stale && view.canEdit && (
+			{stale && editing && (
 				<Alert variant="warning">
 					<AlertTitle>A newer draft was saved</AlertTitle>
 					<AlertDescription>
@@ -686,7 +782,9 @@ function AssessmentEditor({
 							<summary className="cursor-pointer">
 								Compare with the saved draft
 							</summary>
-							<ScorecardFields criteria={criteria} content={draft.content} />
+							{!scheduled && (
+								<ScorecardFields criteria={criteria} content={draft.content} />
+							)}
 							<PrivateReadback content={draft.content} />
 							<div className="flex flex-wrap gap-2">
 								<Button
@@ -703,7 +801,12 @@ function AssessmentEditor({
 									variant="outline"
 									size="sm"
 									onClick={() => {
-										setEdits({ content, revision: draft.revision });
+										setEdits({
+											content: scheduled
+												? { ...draft.content, questions: content.questions }
+												: content,
+											revision: draft.revision,
+										});
 										setError(undefined);
 									}}
 								>
@@ -714,8 +817,8 @@ function AssessmentEditor({
 					</AlertDescription>
 				</Alert>
 			)}
-			{view.canEdit && (
-				<div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-x-5 gap-y-2 rounded-t-xl border bg-card px-4 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:px-5 sm:pt-3 sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+			{editing && (
+				<div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-x-5 gap-y-2 rounded-t-xl border border-border bg-card shadow-[0_-5px_20px_-16px_var(--foreground)] px-4 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:px-5 sm:pt-3 sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
 					<div role="status" className="min-w-0 text-sm">
 						<p className="font-semibold">{draftStatus}</p>
 						<p className="text-muted-foreground">{submissionHint}</p>
@@ -726,7 +829,11 @@ function AssessmentEditor({
 							disabled={!edits || stale || Boolean(busy)}
 							onClick={() => void save()}
 						>
-							{busy === "save" ? "Saving…" : "Save draft"}
+							{busy === "save"
+								? "Saving…"
+								: scheduled
+									? "Save questions"
+									: "Save draft"}
 						</Button>
 						{view.canSubmit && (
 							<Button

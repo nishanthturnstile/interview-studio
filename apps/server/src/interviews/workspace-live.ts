@@ -63,8 +63,17 @@ export class WorkspaceLive {
 	).unref();
 
 	private readonly databaseUrl: string;
+	private readonly onAccessChange?: (
+		signal: { roundId: string } | { staffId: string },
+	) => void;
 
-	constructor(databaseUrl: string) {
+	constructor(
+		databaseUrl: string,
+		onAccessChange?: (
+			signal: { roundId: string } | { staffId: string },
+		) => void,
+	) {
+		this.onAccessChange = onAccessChange;
 		this.databaseUrl = databaseUrl;
 		void this.listen();
 	}
@@ -232,6 +241,7 @@ export class WorkspaceLive {
 	}
 
 	private signal(signal: WorkspaceSignal) {
+		if (!("kind" in signal)) this.onAccessChange?.(signal);
 		for (const peer of this.peers) {
 			const matches =
 				"roundId" in signal

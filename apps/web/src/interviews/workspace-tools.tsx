@@ -11,7 +11,9 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
 import { InterviewRequestError } from "./api";
 import type { ArtifactQueue, ArtifactState } from "./artifact-queue";
 import { AssessmentNavigation } from "./assessment-navigation";
@@ -314,13 +316,24 @@ export function WorkspaceTools({
 							? "Live · Read only"
 							: "Reconnecting · Read only";
 
+	const statusTone =
+		view.error || view.hidden || (candidate && state.status === "Reconnecting")
+			? "text-warning-foreground"
+			: candidate && state.status === "Unsaved changes"
+				? "text-warning-foreground"
+				: view.connected &&
+						view.descriptor?.active !== false &&
+						(!candidate || state.status === "Saved")
+					? "text-success-foreground"
+					: "text-muted-foreground";
+
 	return (
 		<dialog
 			ref={workspace}
 			open
 			data-interview-workspace
 			aria-label={expanded ? "Interview workspace" : undefined}
-			className="relative inset-auto m-0 w-full min-w-0 max-w-none overflow-hidden rounded-xl border bg-card text-card-foreground"
+			className="relative inset-auto m-0 w-full min-w-0 max-w-none overflow-hidden rounded-2xl border bg-card text-card-foreground"
 			onCancel={(event) => {
 				event.preventDefault();
 				closeWorkspace();
@@ -342,32 +355,68 @@ export function WorkspaceTools({
 					}}
 					className="gap-0"
 				>
-					<div className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b px-3 py-2">
-						<TabsList aria-label="Interview tools">
-							<TabsTrigger value="code" className="px-2">
+					<header className="grid min-w-0 gap-3 border-b bg-muted/45 px-3 pt-3 sm:px-4">
+						<div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-2">
+							<div className="min-w-0 space-y-1">
+								<h2 className="text-base font-semibold tracking-tight">
+									Interview workspace
+								</h2>
+								<p
+									role="status"
+									className={cn(
+										"flex min-h-5 items-start gap-2 text-sm",
+										statusTone,
+									)}
+								>
+									<span
+										aria-hidden="true"
+										className="mt-1.5 size-2 shrink-0 rounded-full bg-current"
+									/>
+									<span>{status}</span>
+								</p>
+							</div>
+							<Button
+								ref={expandButton}
+								variant="outline"
+								size="sm"
+								className="max-w-full"
+								onClick={expanded ? closeWorkspace : openWorkspace}
+							>
+								{expanded ? (
+									<Minimize2 aria-hidden="true" />
+								) : (
+									<Maximize2 aria-hidden="true" />
+								)}
+								{expanded ? "Exit full screen" : "Full screen"}
+							</Button>
+						</div>
+						<TabsList
+							aria-label="Interview tools"
+							className="min-h-11 justify-start gap-2 p-0"
+						>
+							<TabsTrigger
+								value="code"
+								className="min-h-10 px-3 after:bottom-[-2px]"
+							>
 								<Code2 aria-hidden="true" />
 								Code
 							</TabsTrigger>
-							<TabsTrigger value="board" className="px-2">
+							<TabsTrigger
+								value="board"
+								className="min-h-10 px-3 after:bottom-[-2px]"
+							>
 								<PenTool aria-hidden="true" />
 								Whiteboard
 							</TabsTrigger>
 						</TabsList>
-						<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-							<p role="status" className="text-xs text-muted-foreground">
-								{status}
-							</p>
-							<Button
-								ref={expandButton}
-								variant="ghost"
-								size="sm"
-								onClick={expanded ? closeWorkspace : openWorkspace}
-							>
-								{expanded ? <Minimize2 /> : <Maximize2 />}
-								{expanded ? "Exit full screen" : "Full screen"}
-							</Button>
+					</header>
+					{view.error === undefined && !ready && (
+						<div aria-hidden="true" className="min-h-52 space-y-3 bg-card p-4">
+							<Skeleton className="h-9 w-40 max-w-full" />
+							<Skeleton className="h-4 w-2/3" />
+							<Skeleton className="h-4 w-1/3" />
 						</div>
-					</div>
+					)}
 					{view.error !== undefined && !ready && (
 						<div className="flex flex-col items-start gap-2 p-4">
 							<InterviewAlert error={view.error} />

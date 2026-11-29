@@ -9,11 +9,12 @@ import {
 	type submittedAssessmentSchema,
 } from "@studio/contracts";
 import { Check, ChevronDown, MessageSquare } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { z } from "zod";
 import { Badge } from "@/components/ui/badge";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
+import { ApprovedEvidence } from "./approved-evidence";
 
 export const decisionLabels: Record<AssessmentScorecard["decision"], string> = {
 	pass: "Pass",
@@ -123,35 +124,44 @@ export function ScorecardSummary({
 				</time>{" "}
 				· Version {submitted.version}
 			</p>
-			<dl className="space-y-2 rounded-md bg-muted/60 px-3 py-2.5 text-sm">
-				<div>
-					<dt className="font-semibold">Decision rationale</dt>
-					<dd className={`${textClass} mt-0.5`}>{submitted.rationale}</dd>
-				</div>
-				{submitted.correctionReason && (
-					<div>
-						<dt className="font-semibold">Correction reason</dt>
-						<dd className={`${textClass} mt-0.5`}>
-							{submitted.correctionReason}
-						</dd>
-					</div>
-				)}
-			</dl>
-			<details className="group border-t">
-				<summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 rounded-sm text-sm font-medium hover:text-accent-foreground [&::-webkit-details-marker]:hidden">
-					<span>Skill ratings ({criteria.skills.length})</span>
-					<ChevronDown
-						className="size-4 shrink-0 text-muted-foreground group-open:rotate-180"
-						aria-hidden="true"
-					/>
-				</summary>
-				<dl className="divide-y rounded-md border text-sm">
-					<ScorecardRatingRows
-						criteria={criteria}
-						ratings={submitted.ratings}
-					/>
-				</dl>
-			</details>
+			{submitted.expired ? (
+				<p className="text-sm text-muted-foreground">
+					Scorecard content has expired.
+				</p>
+			) : (
+				<>
+					<ApprovedEvidence evidence={submitted.approvedEvidence} />
+					<dl className="space-y-2 rounded-md bg-muted/60 px-3 py-2.5 text-sm">
+						<div>
+							<dt className="font-semibold">Decision rationale</dt>
+							<dd className={`${textClass} mt-0.5`}>{submitted.rationale}</dd>
+						</div>
+						{submitted.correctionReason && (
+							<div>
+								<dt className="font-semibold">Correction reason</dt>
+								<dd className={`${textClass} mt-0.5`}>
+									{submitted.correctionReason}
+								</dd>
+							</div>
+						)}
+					</dl>
+					<details className="group border-t">
+						<summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 rounded-sm text-sm font-medium hover:text-accent-foreground [&::-webkit-details-marker]:hidden">
+							<span>Skill ratings ({criteria.skills.length})</span>
+							<ChevronDown
+								className="size-4 shrink-0 text-muted-foreground group-open:rotate-180"
+								aria-hidden="true"
+							/>
+						</summary>
+						<dl className="divide-y rounded-md border text-sm">
+							<ScorecardRatingRows
+								criteria={criteria}
+								ratings={submitted.ratings}
+							/>
+						</dl>
+					</details>
+				</>
+			)}
 		</>
 	);
 }
@@ -159,9 +169,11 @@ export function ScorecardSummary({
 export function SubmittedScorecard({
 	criteria,
 	submitted,
+	evidencePath,
 }: {
 	criteria: AssessmentCriteria;
 	submitted: z.infer<typeof submittedAssessmentSchema>;
+	evidencePath?: string;
 }) {
 	return (
 		<div className="flex flex-col gap-2">
@@ -169,7 +181,19 @@ export function SubmittedScorecard({
 				Version {submitted.version} · {submitted.author.name} ·{" "}
 				{new Date(submitted.submittedAt).toLocaleString()}
 			</p>
-			<ScorecardFields criteria={criteria} content={submitted} />
+			{submitted.expired ? (
+				<p className="text-sm text-muted-foreground">
+					Scorecard content has expired.
+				</p>
+			) : (
+				<>
+					<ScorecardFields criteria={criteria} content={submitted} />
+					<ApprovedEvidence
+						evidence={submitted.approvedEvidence}
+						path={evidencePath}
+					/>
+				</>
+			)}
 			{submitted.correctionReason && (
 				<p className={`${textClass} text-sm text-muted-foreground`}>
 					<strong>Correction reason</strong>
@@ -190,14 +214,26 @@ type SkillResponse = ScorecardInput["ratings"][number];
 function SkillRating({
 	name,
 	response,
+	revealFeedback,
 	onChange,
 }: {
 	name: string;
 	response: SkillResponse | undefined;
+	revealFeedback?: { skillId: string };
 	onChange: (change: Partial<SkillResponse>) => void;
 }) {
 	const id = useId();
 	const [feedbackOpen, setFeedbackOpen] = useState(Boolean(response?.feedback));
+	const feedbackInput = useRef<HTMLTextAreaElement>(null);
+	useEffect(() => {
+		if (!revealFeedback) return;
+		setFeedbackOpen(true);
+		const frame = requestAnimationFrame(() => {
+			feedbackInput.current?.focus({ preventScroll: true });
+			feedbackInput.current?.scrollIntoView({ block: "center" });
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [revealFeedback]);
 	return (
 		<div className="grid min-w-0 gap-x-4 gap-y-1.5 px-4 py-3 @min-[25rem]/scorecard:grid-cols-[minmax(0,1fr)_minmax(11.5rem,43%)] sm:px-5">
 			<FieldLabel
@@ -249,10 +285,11 @@ function SkillRating({
 				className="min-w-0 pt-1 @min-[25rem]/scorecard:col-span-2"
 			>
 				<Textarea
+					ref={feedbackInput}
 					aria-label={`Feedback for ${name}`}
 					placeholder="Optional skill feedback"
 					className="field-sizing-fixed resize-y"
-					rows={2}
+					rows={3}
 					maxLength={1_000}
 					value={response?.feedback ?? ""}
 					onChange={(event) =>
@@ -270,12 +307,14 @@ export function ScorecardInputs({
 	content,
 	onChange,
 	disabled,
+	revealFeedback,
 }: {
 	criteria: AssessmentCriteria;
 	level: Round;
 	content: ScorecardInput;
 	onChange: (change: (value: ScorecardInput) => ScorecardInput) => void;
 	disabled?: boolean;
+	revealFeedback?: { skillId: string };
 }) {
 	const prefix = useId();
 	const ratings = new Map(content.ratings.map((row) => [row.skillId, row]));
@@ -319,6 +358,9 @@ export function ScorecardInputs({
 						key={id}
 						name={name}
 						response={ratings.get(id)}
+						revealFeedback={
+							revealFeedback?.skillId === id ? revealFeedback : undefined
+						}
 						onChange={(change) => changeRating(id, change)}
 					/>
 				))}

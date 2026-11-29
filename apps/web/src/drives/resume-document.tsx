@@ -184,7 +184,7 @@ export const ResumeViewer = memo(function ResumeViewer({
 			aria-label="Resume preview"
 			className="flex min-h-0 min-w-0 flex-col lg:border-r"
 		>
-			<header className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b bg-card px-3 py-2 sm:px-5">
+			<header className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b bg-muted/55 px-3 py-3 sm:px-5">
 				<div className="flex min-w-0 flex-1 basis-36 items-center gap-2">
 					<FileText
 						className="size-4 shrink-0 text-muted-foreground"
@@ -236,7 +236,7 @@ export const ResumeViewer = memo(function ResumeViewer({
 				aria-label="Resume pages"
 				// biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users need to focus this scroll pane.
 				tabIndex={0}
-				className="min-h-0 flex-1 overflow-auto overscroll-contain bg-muted/70 p-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:px-6 sm:py-5"
+				className="min-h-0 flex-1 overflow-auto overscroll-contain bg-muted p-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:px-6 sm:py-5"
 			>
 				{!stored ? (
 					<p

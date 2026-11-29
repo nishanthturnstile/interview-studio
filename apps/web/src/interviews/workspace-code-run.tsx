@@ -7,9 +7,10 @@ import {
 	codeRunPending,
 	codeRunRequestSchema,
 } from "@studio/contracts";
-import { Play } from "lucide-react";
+import { ChevronDown, Play, Terminal, TextCursorInput } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { InterviewRequestError } from "./api";
 import { InterviewAlert } from "./display";
 import type { WorkspaceClient } from "./workspace-client";
@@ -54,11 +55,19 @@ export function WorkspaceCodeRun({
 	const consoleRegion = useRef<HTMLElement>(null);
 	const latest = execution?.latest;
 	const enabled = !readOnly && execution?.enabled === true;
+	const available = execution?.enabled === true;
 	const busy = submitting || codeRunPending(latest?.state);
 
 	async function submit(command: CodeRunRequest) {
 		if (busy || !enabled || !execution) return;
-		consoleRegion.current?.scrollIntoView({ block: "nearest" });
+		const consolePanel = consoleRegion.current;
+		if (consolePanel) {
+			const bounds = consolePanel.getBoundingClientRect();
+			if (bounds.top < 0 || bounds.bottom > window.innerHeight) {
+				consolePanel.scrollIntoView({ block: "start" });
+				consolePanel.focus({ preventScroll: true });
+			}
+		}
 		const parsed = codeRunRequestSchema.safeParse(command);
 		if (!parsed.success) {
 			setError(
@@ -107,32 +116,57 @@ export function WorkspaceCodeRun({
 			</Button>
 		) : undefined,
 		input: enabled ? (
-			<details className="border-b px-3 py-2">
-				<summary className="w-fit cursor-pointer text-sm text-muted-foreground">
-					Program input{input ? " · added" : ""}
+			<details className="group border-b px-3 sm:px-4">
+				<summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-sm font-medium [&::-webkit-details-marker]:hidden">
+					<TextCursorInput
+						aria-hidden="true"
+						className="size-4 shrink-0 text-muted-foreground"
+					/>
+					Program input
+					{input && (
+						<span className="text-xs font-normal text-info-foreground">
+							Added
+						</span>
+					)}
+					<ChevronDown
+						aria-hidden="true"
+						className="ml-auto size-4 shrink-0 text-muted-foreground group-open:rotate-180"
+					/>
 				</summary>
-				<label className="mt-2 grid gap-1 text-sm">
+				<label className="grid min-w-0 gap-1.5 pb-3 text-sm">
 					<span className="sr-only">Program input</span>
 					<textarea
 						rows={3}
 						maxLength={codeInputLimit}
 						value={input}
 						onChange={(event) => setInput(event.target.value)}
-						className="w-full resize-y rounded-md border bg-background p-2 font-mono"
+						placeholder="Enter text to pass to your program"
+						className="w-full resize-y rounded-md border border-input bg-card px-2 py-1.5 font-mono text-sm"
 					/>
 				</label>
 			</details>
 		) : undefined,
-		output: (enabled || latest || error !== undefined) && (
+		output: (available || latest || error !== undefined) && (
 			<section
 				ref={consoleRegion}
 				aria-label="Console"
-				className="grid shrink-0 gap-2 border-t px-3 py-2"
+				tabIndex={-1}
+				className="grid min-w-0 gap-3 px-3 py-3 sm:px-4"
 			>
-				<h3 className="text-sm font-medium">Console</h3>
+				<h3 className="flex items-center gap-2 text-sm font-semibold">
+					<Terminal
+						className="size-4 shrink-0 text-info-foreground"
+						aria-hidden="true"
+					/>
+					Console
+				</h3>
 				{!latest && error === undefined && (
 					<p role="status" className="text-xs text-muted-foreground">
-						{submitting ? "Submitting…" : "Run your code to see output here."}
+						{submitting
+							? "Submitting…"
+							: readOnly
+								? "Program output appears here after the candidate runs their code."
+								: "Run your code to see output here."}
 					</p>
 				)}
 				{error !== undefined && (
@@ -228,10 +262,25 @@ function RunOutput({
 	const staleInput =
 		digests?.input !== undefined && digests.input !== run.inputDigest;
 	return (
-		<div className="grid gap-2">
+		<div className="grid min-w-0 gap-2">
 			<div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-				<p role="status" className="text-xs text-muted-foreground">
-					{codeLanguages[run.language].label} · {messages[run.state]}
+				<p
+					role="status"
+					className="flex flex-wrap items-baseline gap-2 text-xs text-muted-foreground"
+				>
+					<span>{codeLanguages[run.language].label}</span>
+					<span
+						className={cn(
+							"rounded-md px-1.5 py-0.5 font-medium",
+							pending
+								? "bg-info text-info-foreground"
+								: run.state === "succeeded"
+									? "bg-success text-success-foreground"
+									: "bg-error text-error-foreground",
+						)}
+					>
+						{messages[run.state]}
+					</span>
 				</p>
 				{stale && (
 					<span className="text-xs text-muted-foreground">
@@ -244,18 +293,26 @@ function RunOutput({
 					</span>
 				)}
 			</div>
+			{!pending && !output && loadError === undefined && (
+				<p role="status" className="text-xs text-muted-foreground">
+					Loading output…
+				</p>
+			)}
 			{loadError !== undefined && (
-				<Button
-					variant="outline"
-					size="sm"
-					className="w-fit"
-					onClick={() => {
-						setLoadError(undefined);
-						setAttempt(attempt + 1);
-					}}
-				>
-					Retry loading output
-				</Button>
+				<div className="grid gap-2">
+					<InterviewAlert error={loadError} />
+					<Button
+						variant="outline"
+						size="sm"
+						className="w-fit max-w-full"
+						onClick={() => {
+							setLoadError(undefined);
+							setAttempt((value) => value + 1);
+						}}
+					>
+						Retry loading output
+					</Button>
+				</div>
 			)}
 			{output &&
 				!output.stdout &&
@@ -264,14 +321,17 @@ function RunOutput({
 					<p className="text-sm text-muted-foreground">No output.</p>
 				)}
 			{output?.stdout && (
-				<pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-background p-2 text-xs">
-					{output.stdout}
-				</pre>
+				<div className="grid min-w-0 gap-1">
+					<p className="text-xs font-medium text-muted-foreground">Output</p>
+					<pre className="max-h-56 overflow-auto rounded-md border bg-card p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere">
+						{output.stdout}
+					</pre>
+				</div>
 			)}
 			{output?.stderr && (
 				<div className="grid gap-1">
 					<p className="text-xs font-medium text-destructive">Errors</p>
-					<pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-background p-2 text-xs text-destructive">
+					<pre className="max-h-48 overflow-auto rounded-md bg-error p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-error-foreground">
 						{output.stderr}
 					</pre>
 				</div>

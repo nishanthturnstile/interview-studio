@@ -12,8 +12,21 @@ import {
 	useBlocker,
 	useLocation,
 } from "@tanstack/react-router";
-import { ChevronLeft } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+	ArrowDownRight,
+	ChevronLeft,
+	ClipboardCheck,
+	FileStack,
+	FileText,
+	ListChecks,
+} from "lucide-react";
+import {
+	type MouseEvent,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -25,16 +38,22 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 import { invalidateHrInterviews } from "../interviews/hr-queries";
+import { PreparationStatusPanel, usePreparation } from "../preparation/status";
 import { requestMessage, useDriveRequest } from "./api";
 import { Intake } from "./intake";
 import { Skills } from "./skills";
 
-const metrics = [
-	["resumes", "Resumes"],
-	["drafts", "Drafts"],
-	["confirmed", "Confirmed"],
-	["duplicates", "Duplicates"],
-] as const;
+function goToDriveSection(
+	event: MouseEvent<HTMLAnchorElement>,
+	target: string,
+) {
+	if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+	const section = document.getElementById(target);
+	if (!section) return;
+	event.preventDefault();
+	section.focus({ preventScroll: true });
+	section.scrollIntoView({ block: "start" });
+}
 
 function DriveDetail({ driveId, hr }: { driveId: string; hr: boolean }) {
 	const request = useDriveRequest();
@@ -43,6 +62,14 @@ function DriveDetail({ driveId, hr }: { driveId: string; hr: boolean }) {
 	const [error, setError] = useState("");
 	const fragment = useLocation({ select: (location) => location.hash });
 	const skillsHeading = useRef<HTMLHeadingElement>(null);
+	const skillsPreparation = usePreparation(
+		`/staff/drives/${driveId}/preparation/skills`,
+		hr,
+	);
+	const skillsProposal = skillsPreparation.query.isError
+		? undefined
+		: skillsPreparation.query.data?.proposal;
+
 	const loaded = Boolean(overview);
 	useEffect(() => {
 		if (fragment !== "scorecard-skills" || !loaded) return;
@@ -93,7 +120,10 @@ function DriveDetail({ driveId, hr }: { driveId: string; hr: boolean }) {
 	}, [load]);
 	const refresh = useCallback(() => {
 		void load();
-	}, [load]);
+		void client.invalidateQueries({
+			queryKey: ["preparation", `/staff/drives/${driveId}/preparation/skills`],
+		});
+	}, [client, driveId, load]);
 
 	const saveSkills = useCallback(
 		(set: SkillSet) => {
@@ -110,6 +140,53 @@ function DriveDetail({ driveId, hr }: { driveId: string; hr: boolean }) {
 		},
 		[client],
 	);
+
+	const counts = overview?.counts;
+	const draftCount = counts?.drafts ?? 0;
+	const duplicateCount = counts?.duplicates ?? 0;
+	const draftLabel = `${draftCount} ${draftCount === 1 ? "draft" : "drafts"}`;
+	const duplicateLabel = `${duplicateCount} ${duplicateCount === 1 ? "duplicate" : "duplicates"}`;
+	const skillsReviewed =
+		overview?.skills.filter((set) => set.reviewedAt).length ?? 0;
+	const nextTask = counts?.drafts
+		? { label: "Review candidate drafts", target: "candidate-review" }
+		: !counts?.resumes
+			? { label: "Add candidate resumes", target: "resume-intake" }
+			: skillsReviewed !== overview?.skills.length
+				? { label: "Review scorecard criteria", target: "scorecard-skills" }
+				: { label: "Open candidate review", target: "candidate-review" };
+	const readyToSchedule = Boolean(
+		counts?.confirmed &&
+			!counts.drafts &&
+			overview?.skills.length &&
+			skillsReviewed === overview.skills.length,
+	);
+	const driveSteps = [
+		{
+			target: "job-description",
+			label: "Role brief",
+			description: "Source for skill suggestions",
+			icon: FileText,
+		},
+		{
+			target: "resume-intake",
+			label: "Add resumes",
+			description: `${counts?.resumes ?? 0} in this drive`,
+			icon: FileStack,
+		},
+		{
+			target: "candidate-review",
+			label: "Review candidates",
+			description: `${draftLabel} · ${counts?.confirmed ?? 0} confirmed${duplicateCount ? ` · ${duplicateLabel}` : ""}`,
+			icon: ClipboardCheck,
+		},
+		{
+			target: "scorecard-skills",
+			label: "Approve criteria",
+			description: `${skillsReviewed} of ${overview?.skills.length ?? 2} rounds reviewed`,
+			icon: ListChecks,
+		},
+	];
 
 	return (
 		<section className="@container/drive mx-auto flex w-full min-w-0 max-w-[90rem] flex-col gap-6 px-4 py-4 sm:gap-7 sm:px-7 sm:py-6 xl:px-9">
@@ -139,23 +216,82 @@ function DriveDetail({ driveId, hr }: { driveId: string; hr: boolean }) {
 			)}
 			{overview && (
 				<>
-					<header className="flex min-w-0 flex-col gap-4 border-b pb-5 @min-[63rem]/drive:flex-row @min-[63rem]/drive:items-end @min-[63rem]/drive:justify-between">
-						<h1 className="min-w-0 font-display text-3xl leading-tight tracking-tight text-balance [overflow-wrap:anywhere] sm:text-4xl @min-[63rem]/drive:text-5xl">
-							{overview.name}
-						</h1>
-						<dl className="grid grid-cols-4 gap-1.5 @min-[63rem]/drive:w-[25rem] @min-[63rem]/drive:shrink-0">
-							{metrics.map(([key, label]) => (
-								<div
-									className="flex min-w-0 flex-col gap-0.5 border-l pl-2 first:border-l-0 first:pl-0 sm:pl-4"
-									key={key}
-								>
-									<dt className="text-xs text-muted-foreground">{label}</dt>
-									<dd className="text-xl leading-tight font-semibold tabular-nums">
-										{overview.counts[key]}
-									</dd>
-								</div>
-							))}
-						</dl>
+					<header className="overflow-hidden rounded-xl border bg-card">
+						<div className="flex min-w-0 flex-col items-start justify-between gap-4 px-5 py-5 sm:px-6 sm:py-6 @min-[39rem]/drive:flex-row @min-[39rem]/drive:items-center">
+							<div className="min-w-0">
+								<h1 className="font-display text-3xl leading-tight text-balance tracking-tight [overflow-wrap:anywhere] sm:text-4xl">
+									{overview.name}
+								</h1>
+								{hr ? (
+									<p className="mt-2 max-w-[55ch] text-sm leading-relaxed text-muted-foreground">
+										Prepare role criteria and confirm candidates before
+										scheduling their interviews.
+									</p>
+								) : (
+									counts && (
+										<p className="mt-2 text-sm text-muted-foreground tabular-nums">
+											{counts.confirmed} confirmed · {draftLabel} ·{" "}
+											{counts.resumes}{" "}
+											{counts.resumes === 1 ? "resume" : "resumes"} ·{" "}
+											{duplicateLabel}
+										</p>
+									)
+								)}
+							</div>
+							{hr &&
+								(readyToSchedule ? (
+									<Link
+										to="/staff/interviews"
+										search={{ driveId }}
+										className={buttonVariants()}
+									>
+										Schedule interviews
+									</Link>
+								) : (
+									<a
+										href={`#${nextTask.target}`}
+										onClick={(event) =>
+											goToDriveSection(event, nextTask.target)
+										}
+										className={buttonVariants({
+											className: "h-auto min-h-11 whitespace-normal text-left",
+										})}
+									>
+										{nextTask.label}
+										<ArrowDownRight aria-hidden="true" />
+									</a>
+								))}
+						</div>
+						{hr && (
+							<nav
+								aria-label="Drive workflow"
+								className="grid grid-cols-2 gap-px border-t bg-border @min-[50rem]/drive:grid-cols-4"
+							>
+								{driveSteps.map(
+									({ target, label, description, icon: Icon }) => (
+										<a
+											key={target}
+											href={`#${target}`}
+											onClick={(event) => goToDriveSection(event, target)}
+											className="group flex min-w-0 items-start gap-2 bg-muted px-3 py-3 text-left hover:bg-card focus-visible:relative focus-visible:z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:gap-3 sm:px-5"
+										>
+											<Icon
+												aria-hidden="true"
+												className="mt-0.5 size-4 shrink-0 text-muted-foreground group-hover:text-primary"
+											/>
+											<span className="min-w-0 space-y-1 leading-snug">
+												<span className="block text-sm font-semibold">
+													{label}
+												</span>
+												<span className="block text-xs text-muted-foreground tabular-nums">
+													{description}
+												</span>
+											</span>
+										</a>
+									),
+								)}
+							</nav>
+						)}
 					</header>
 					{hr && (
 						<Intake
@@ -166,23 +302,45 @@ function DriveDetail({ driveId, hr }: { driveId: string; hr: boolean }) {
 						/>
 					)}
 					<section
-						className="flex min-w-0 flex-col gap-3 border-t pt-5"
+						className="flex min-w-0 flex-col gap-4 border-t pt-6"
 						aria-labelledby="scorecard-skills"
 					>
-						<h2
-							id="scorecard-skills"
-							ref={skillsHeading}
-							tabIndex={-1}
-							className="scroll-mt-6 text-xl font-semibold"
-						>
-							Scorecard skills
-						</h2>
+						<div className="grid min-w-0 items-start gap-3 @min-[55rem]/drive:grid-cols-[minmax(16rem,.8fr)_minmax(0,1fr)] @min-[55rem]/drive:gap-6">
+							<div className="min-w-0">
+								<h2
+									id="scorecard-skills"
+									ref={skillsHeading}
+									tabIndex={-1}
+									className="scroll-mt-6 text-2xl leading-tight font-semibold tracking-tight"
+								>
+									Scorecard skills
+								</h2>
+								<p className="mt-1 max-w-[52ch] text-sm leading-relaxed text-muted-foreground">
+									{hr
+										? "Save and review the skills panelists will assess in each round."
+										: "The approved skills panelists use in each round."}
+								</p>
+							</div>
+							{hr && (
+								<div className="rounded-lg bg-info/40 [&>section]:border-info [&>section]:bg-transparent">
+									<PreparationStatusPanel
+										label="AI skill suggestions"
+										preparation={skillsPreparation}
+									/>
+								</div>
+							)}
+						</div>
 						<div className="grid gap-4 @min-[45rem]/drive:grid-cols-2">
 							{overview.skills.map((set) => (
 								<Skills
 									key={set.round}
 									driveId={driveId}
 									set={set}
+									suggestions={
+										skillsProposal?.task === "skills"
+											? skillsProposal[set.round]
+											: undefined
+									}
 									hr={hr}
 									request={request}
 									onSaved={saveSkills}

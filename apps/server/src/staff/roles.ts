@@ -3,9 +3,14 @@ import {
 	type GrantStaffRole,
 	type StaffIdentity,
 } from "@studio/contracts";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import type { db } from "../database.ts";
 import { notifyWorkspace } from "../interviews/workspace-signals.ts";
+import {
+	pendingPreparation,
+	retirePreparation,
+} from "../preparation/retire.ts";
+import { preparationRequest } from "../preparation/schema.ts";
 import { user } from "./auth-schema.ts";
 import { staffDirectorBootstrap, staffGrant } from "./role-schema.ts";
 import { isApprovedEmail } from "./settings.ts";
@@ -105,6 +110,13 @@ export async function grantStaffRole(
 				target: staffGrant.userId,
 				set: { role, grantedBy: actorId, grantedAt: sql`now()` },
 			});
+		await retirePreparation(
+			tx,
+			and(
+				eq(preparationRequest.requesterId, targetId),
+				or(eq(preparationRequest.task, "questions"), pendingPreparation),
+			),
+		);
 		await notifyWorkspace(tx, { staffId: targetId });
 		return "granted";
 	});
