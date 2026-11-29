@@ -35,6 +35,11 @@ Take one slice per implementation task. Deliver its screen, server-side permissi
 
 - [ ] **Done when** an early arrival outside the window, a wrong email, and a revoked link are denied. Book overlapping slots in two drives using case variants of the same confirmed email. HR sees a warning and can proceed. Check panelist overlap separately. An admitted candidate can refresh and reconnect during overtime. Closure immediately ends candidate access, including any open live connection.
 
+Local Slice 4 rehearsal passed with isolated PostgreSQL, Mailpit, and separate
+staff and candidate browser sessions. The shared HTTPS origin and the full link
+inside an actual Teams invitation still need verification. Live-connection
+closure is part of the Slice 7 transport work.
+
 ## 5. Complete L1 and L2 manually
 
 - Give the assigned panelist a private list of questions asked, manual notes, and a scorecard. Freeze each attempt’s criteria. For each skill, offer **Below expectations**, **Meets expectations**, **Exceeds expectations**, or **Not assessed**. Require the panelist’s decision and rationale, and store the author and submission time.
@@ -49,11 +54,11 @@ Take one slice per implementation task. Deliver its screen, server-side permissi
 - Give HR queues for candidates awaiting scheduling, active interviews, feedback due, candidates ready for L2, L1 corrections pending HR review, and completed outcomes. HR can read submitted feedback across drives.
 - Give directors filters for drive, date, round, and outcome, with links to submitted scorecards. Keep progress specific to each drive. Show cancellations, no-shows, and withdrawals separately from assessment decisions.
 
-- [ ] **Done when** a director can trace a final result to both scorecards, and a candidate with an incomplete attempt, a rebooking, or a corrected decision contributes at most one current outcome per drive. Verify the same email has independent progress and totals across two drives. When a correction removes the L1 pass behind an existing L2, directors see **Pending HR review** and zero current outcomes for that candidacy until HR resolves it. Then check the total against the resolution.
+- [x] **Done when** a director can trace a final result to both scorecards, and a candidate with an incomplete attempt, a rebooking, or a corrected decision contributes at most one current outcome per drive. Verify the same email has independent progress and totals across two drives. When a correction removes the L1 pass behind an existing L2, directors see **Pending HR review** and zero current outcomes for that candidacy until HR resolves it. Then check the total against the resolution.
 
 ## 7. Add the live editor and whiteboard
 
-- Load CodeMirror and Excalidraw on the interview screen. The candidate edits single-file code or draws with freehand strokes, shapes, text, erase, and undo. The assigned panelist follows read-only. Teams handles the virtual call and screen sharing. Let panelists record a concern with context in virtual rounds and ordinary notes in person.
+- Load CodeMirror and Excalidraw on the interview screen. The candidate edits single-file code or draws with freehand strokes, shapes, text, erase, and undo. Offer JavaScript, Java, and Python with Hello World starters and separate saved drafts. The assigned panelist follows read-only. Both participants can open Code or Whiteboard full screen. Teams handles the virtual call and screen sharing. Let panelists record a concern with context in virtual rounds and ordinary notes in person.
 - Autosave revisions in PostgreSQL, acknowledge committed saves, and send authorized updates over WebSocket. Restore the current revision on reconnect. Give each saved revision a stable ID so slice 10 can retain the exact revision cited by an assessment. Save pending edits before candidate-confirmed closure. Remote closure preserves the last acknowledged revision.
 
 - [ ] **Done when** a candidate can edit on Windows while a panelist follows on Mac, a refresh restores code and drawings, a stale tab cannot overwrite newer work, and a closed candidate session cannot retrieve an artifact.

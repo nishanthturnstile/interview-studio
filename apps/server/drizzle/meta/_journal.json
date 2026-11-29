@@ -1,0 +1,118 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1795629309064,
+      "tag": "0000_classy_zzzax",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795659650992,
+      "tag": "0001_staff_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795667847750,
+      "tag": "0002_drive_intake",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795670806177,
+      "tag": "0003_drive_description_text",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795673319284,
+      "tag": "0004_resume_ocr",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795687009228,
+      "tag": "0005_slice_4_interviews",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795704752156,
+      "tag": "0006_slice_5_manual_assessment",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795706643480,
+      "tag": "0007_slice_5_l2_workflow",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795708250195,
+      "tag": "0008_slice_5_feedback_review",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795774292613,
+      "tag": "0009_slice_7_workspace",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795775476017,
+      "tag": "0010_slice_7_private_concerns",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795780887939,
+      "tag": "0011_slice_8_code_execution",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1795785858639,
+      "tag": "0012_slice_9_preparation",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795790308614,
+      "tag": "0013_slice_10_capture",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795791330644,
+      "tag": "0014_slice_10_evidence",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1795792244111,
+      "tag": "0015_slice_10_stop_reconciliation",
+      "breakpoints": true
+    }
+  ]
+}
