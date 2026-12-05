@@ -259,6 +259,11 @@ export async function resolvePreparation(
 			config.model,
 			versions,
 			data,
+			...(config.mode === "approved"
+				? [config.mode, config.reference, config.project]
+				: config.mode === "local"
+					? [config.mode, config.baseURL]
+					: []),
 		]),
 	);
 	return {

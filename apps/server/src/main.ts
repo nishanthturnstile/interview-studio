@@ -5,9 +5,9 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { createApp } from "./app.ts";
 import {
+	captureMode,
 	captureRetentionDays,
 	configuredSpeech,
-	interviewFeatureMode,
 } from "./capture/config.ts";
 import { captureHttp } from "./capture/http.ts";
 import { CaptureRelay } from "./capture/relay.ts";
@@ -101,7 +101,7 @@ const capture = captureHttp(
 	captureRecords,
 	relay,
 	staffSettings.trustedOrigins,
-	interviewFeatureMode(process.env.STUDIO_CAPTURE_MODE),
+	captureMode(process.env),
 );
 const sweeping = sweep();
 const live = new WorkspaceLive(databaseUrl, (signal) => relay?.recheck(signal));

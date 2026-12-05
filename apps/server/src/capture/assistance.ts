@@ -30,6 +30,7 @@ import {
 	assistanceHeartbeatName,
 	assistancePromptRevision,
 	assistanceQueues,
+	localAssistancePromptRevision,
 	validateDrafts,
 } from "./assistance-provider.ts";
 import {
@@ -61,7 +62,7 @@ async function assistanceAvailability(
 ) {
 	if (config.mode === "disabled") return "disabled";
 	if (config.mode === "fake") return "ready";
-	if (!config.project) return "setup";
+	if (!config.approval && !config.local) return "setup";
 	const [worker] = await tx
 		.select({ name: workerHeartbeat.name })
 		.from(workerHeartbeat)
@@ -271,7 +272,9 @@ export function requestAssistance(
 			fingerprint: snapshot.fingerprint,
 			skillRevision: snapshot.skillRevision,
 			model: configured.model,
-			promptRevision: assistancePromptRevision,
+			promptRevision: configured.local
+				? localAssistancePromptRevision
+				: assistancePromptRevision,
 			deadline: sql`clock_timestamp() + interval '45 seconds'`,
 		});
 		if (
@@ -459,6 +462,7 @@ export async function processAssistance(
 		domains: ReadonlySet<string>;
 		shutdown: AbortSignal;
 		model: string;
+		local?: ReturnType<typeof assistanceConfig>["local"];
 	},
 ) {
 	const { requestId } = z.object({ requestId: z.uuid() }).parse(job.data);
@@ -499,7 +503,10 @@ export async function processAssistance(
 			resolved &&
 			runtime.provider &&
 			runtime.model === request.model &&
-			request.promptRevision === assistancePromptRevision
+			request.promptRevision ===
+				(runtime.local
+					? localAssistancePromptRevision
+					: assistancePromptRevision)
 		)
 			return resolved;
 		await tx

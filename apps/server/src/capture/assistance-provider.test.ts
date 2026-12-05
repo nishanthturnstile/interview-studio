@@ -144,6 +144,34 @@ test("uses strict Responses output without storage", async () => {
 	expect(result).toMatchObject({ inputTokens: 100, outputTokens: 30 });
 });
 
+test("enables local interview adapters independently for their approved models", () => {
+	const apiKey = "shared-fixture-key";
+	const env = {
+		STUDIO_AUTH_ORIGIN: "http://127.0.0.1:3000",
+		STUDIO_AUTH_ALLOW_LOOPBACK: "true",
+		STUDIO_CAPTURE_OPENAI_API_KEY: apiKey,
+		STUDIO_ASSISTANCE_OPENAI_API_KEY: apiKey,
+		STUDIO_LOCAL_INTERVIEW_APPROVAL: JSON.stringify({
+			reference: "local-fixture",
+			approver: "Fixture operator",
+			approvedUse: "Local interview rehearsal",
+			text: "gpt-5.4-mini",
+			speech: "gpt-live-transcribe",
+		}),
+	};
+	expect(configuredSpeech(env)).toBeTypeOf("function");
+	expect(configuredAssistance(env).provider).toBeTypeOf("function");
+	expect(
+		configuredSpeech({ ...env, STUDIO_CAPTURE_MODEL: "other" }),
+	).toBeUndefined();
+	expect(
+		configuredAssistance({ ...env, STUDIO_ASSISTANCE_MODEL: "other" }).provider,
+	).toBeUndefined();
+	const remote = { ...env, STUDIO_AUTH_ORIGIN: "https://studio.example.test" };
+	expect(configuredSpeech(remote)).toBeUndefined();
+	expect(configuredAssistance(remote).provider).toBeUndefined();
+});
+
 const hosted = process.env.STUDIO_TEST_HOSTED_ASSISTANCE === "1";
 test.skipIf(!hosted)(
 	"validates follow-up and feedback with canonical hosted fixtures",

@@ -5,7 +5,7 @@ import type { WSContext } from "hono/ws";
 import { WebSocket } from "ws";
 import { readBody } from "../interviews/http.ts";
 import { InterviewProblem } from "../interviews/problem.ts";
-import type { interviewFeatureMode } from "./config.ts";
+import type { captureMode } from "./config.ts";
 import type { CaptureRelay } from "./relay.ts";
 import type { CaptureActor, CaptureStore } from "./store.ts";
 
@@ -13,7 +13,7 @@ export function captureHttp(
 	store: CaptureStore,
 	relay: CaptureRelay | undefined,
 	origins: readonly string[],
-	mode: ReturnType<typeof interviewFeatureMode>,
+	mode: ReturnType<typeof captureMode>,
 ) {
 	return {
 		status: async (round: string, actor: CaptureActor) => {

@@ -30,6 +30,12 @@ export const outputSchemas = {
 	}),
 };
 
+export const localQuestionsOutputSchema = outputSchemas.questions.extend({
+	questions: outputSchemas.questions.shape.questions.element
+		.extend({ text: z.string().regex(/^[^\r\n@]*\?$/) })
+		.array(),
+});
+
 function clean(value: string, max: number) {
 	if (
 		!value.isWellFormed() ||

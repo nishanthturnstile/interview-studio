@@ -19,6 +19,8 @@ const profile = {
 	years: { value: 5, ref: "r1" },
 };
 const digests = [hash("sha256", syntheticResume)];
+const syntheticConfig = { mode: "synthetic", model: "gpt-6-luna" } as const;
+const apiKey = "fixture-key";
 
 function response(content: object, incomplete_details?: object) {
 	return Response.json({
@@ -39,6 +41,64 @@ function response(content: object, incomplete_details?: object) {
 }
 
 describe("preparation provider boundary", () => {
+	it("sends schema-constrained chat requests to LM Studio without hosted credentials", async () => {
+		const env = {
+			STUDIO_AI_PROVIDER: "lmstudio",
+			STUDIO_AUTH_ALLOW_LOOPBACK: "true",
+			STUDIO_AUTH_ORIGIN: "http://127.0.0.1:3000",
+			STUDIO_LM_STUDIO_BASE_URL: "http://host.docker.internal:1234/v1/",
+			STUDIO_LM_STUDIO_MODEL: "qwen/qwen4-35b-a3b",
+			STUDIO_PREPARATION_OPENAI_API_KEY: apiKey,
+		};
+		const transport = vi.fn(
+			async (url: RequestInfo | URL, init?: RequestInit) => {
+				expect(String(url)).toBe(
+					"http://host.docker.internal:1234/v1/chat/completions",
+				);
+				expect(new Headers(init?.headers).get("authorization")).toBe(
+					"Bearer lmstudio",
+				);
+				expect(JSON.parse(String(init?.body))).toMatchObject({
+					model: env.STUDIO_LM_STUDIO_MODEL,
+					reasoning_effort: "none",
+					response_format: {
+						type: "json_schema",
+						json_schema: { strict: true },
+					},
+				});
+				return Response.json({
+					choices: [
+						{
+							index: 0,
+							message: { role: "assistant", content: JSON.stringify(profile) },
+							finish_reason: "stop",
+						},
+					],
+				});
+			},
+		);
+		const local = configuredPreparation(env, transport);
+		expect(local.config.mode).toBe("local");
+		await expect(
+			local.provider?.(
+				syntheticPrompts.profile,
+				digests,
+				new AbortController().signal,
+			),
+		).resolves.toMatchObject({ output: profile });
+		expect(transport).toHaveBeenCalledOnce();
+		expect(
+			configuredPreparation({ ...env, STUDIO_PREPARATION_MODE: "disabled" })
+				.provider,
+		).toBeUndefined();
+		expect(
+			configuredPreparation({
+				...env,
+				STUDIO_AUTH_ORIGIN: "https://studio.example.test",
+			}).provider,
+		).toBeUndefined();
+	});
+
 	it("uses Responses structured output, disables storage, and records only normalized usage", async () => {
 		const transport = vi.fn(
 			async (_url: RequestInfo | URL, init?: RequestInit) => {
@@ -56,7 +116,10 @@ describe("preparation provider boundary", () => {
 				});
 			},
 		);
-		const provider = openAiPreparation("gpt-6-luna", "fixture-key", transport);
+		const provider = openAiPreparation(syntheticConfig, {
+			apiKey,
+			fetch: transport,
+		});
 		await expect(
 			provider(syntheticPrompts.profile, digests, new AbortController().signal),
 		).resolves.toEqual({
@@ -67,27 +130,33 @@ describe("preparation provider boundary", () => {
 		expect(transport).toHaveBeenCalledOnce();
 	});
 	it("rejects refusal, malformed/truncated output, and quota without exposing response bodies", async () => {
-		const refusal = openAiPreparation("gpt-6-luna", "fixture-key", async () =>
-			response({ type: "refusal", refusal: "Private provider body" }),
-		);
-		const malformed = openAiPreparation("gpt-6-luna", "fixture-key", async () =>
-			response(
-				{ type: "output_text", text: '{"name":', annotations: [] },
-				{ reason: "max_output_tokens" },
-			),
-		);
-		const quota = openAiPreparation("gpt-6-luna", "fixture-key", async () =>
-			Response.json(
-				{
-					error: {
-						message: "Private provider body",
-						type: "insufficient_quota",
-						code: "insufficient_quota",
+		const refusal = openAiPreparation(syntheticConfig, {
+			apiKey,
+			fetch: async () =>
+				response({ type: "refusal", refusal: "Private provider body" }),
+		});
+		const malformed = openAiPreparation(syntheticConfig, {
+			apiKey,
+			fetch: async () =>
+				response(
+					{ type: "output_text", text: '{"name":', annotations: [] },
+					{ reason: "max_output_tokens" },
+				),
+		});
+		const quota = openAiPreparation(syntheticConfig, {
+			apiKey,
+			fetch: async () =>
+				Response.json(
+					{
+						error: {
+							message: "Private provider body",
+							type: "insufficient_quota",
+							code: "insufficient_quota",
+						},
 					},
-				},
-				{ status: 429 },
-			),
-		);
+					{ status: 429 },
+				),
+		});
 		for (const [provider, category] of [
 			[refusal, "refusal"],
 			[malformed, "invalid_output"],
@@ -111,7 +180,10 @@ describe("preparation provider boundary", () => {
 			provider: undefined,
 		});
 		const transport = vi.fn();
-		const provider = openAiPreparation("gpt-6-luna", "fixture-key", transport);
+		const provider = openAiPreparation(syntheticConfig, {
+			apiKey,
+			fetch: transport,
+		});
 		await expect(
 			provider(
 				profilePrompt("A different resume"),
@@ -123,6 +195,98 @@ describe("preparation provider boundary", () => {
 		expect(
 			isSynthetic(syntheticPrompts.profile, ["different full-source digest"]),
 		).toBe(false);
+	});
+	it("reuses the preparation key for uploaded résumés when the configured model has approval", async () => {
+		const projectSettings = {
+			terms: "Fixture terms",
+			settings: "Fixture settings",
+			retention: "Fixture retention",
+		};
+		const env = {
+			STUDIO_PREPARATION_MODE: "approved",
+			STUDIO_PREPARATION_OPENAI_API_KEY: apiKey,
+		};
+		expect(configuredPreparation(env).provider).toBeUndefined();
+		const approvedEnv = {
+			...env,
+			STUDIO_INTERVIEW_PROVIDER_APPROVAL: JSON.stringify({
+				reference: "fixture-approval",
+				approver: "Fixture approver",
+				approvedUse: "Fixture validation",
+				text: {
+					...projectSettings,
+					project: "proj_fixture_text",
+					model: syntheticConfig.model,
+					endpoint: "/v1/responses",
+				},
+				speech: {
+					...projectSettings,
+					project: "proj_fixture_speech",
+					model: "gpt-live-transcribe",
+					endpoint: "/v1/realtime",
+				},
+			}),
+		};
+		expect(
+			configuredPreparation({
+				...approvedEnv,
+				STUDIO_PREPARATION_MODEL: "different-model",
+			}).provider,
+		).toBeUndefined();
+		const transport = vi.fn(
+			async (_url: RequestInfo | URL, init?: RequestInit) => {
+				const headers = new Headers(init?.headers);
+				expect(headers.get("authorization")).toBe(`Bearer ${apiKey}`);
+				expect(headers.get("openai-project")).toBe("proj_fixture_text");
+				expect(JSON.parse(String(init?.body))).toMatchObject({ store: false });
+				return response({
+					type: "output_text",
+					text: JSON.stringify(profile),
+					annotations: [],
+				});
+			},
+		);
+		const { provider } = configuredPreparation(approvedEnv, transport);
+		if (!provider) throw new Error("Expected configured provider");
+		await expect(
+			provider(
+				profilePrompt(`${syntheticResume}\nSoftware engineer.`),
+				["different digest"],
+				AbortSignal.timeout(1_000),
+			),
+		).resolves.toMatchObject({ output: profile });
+		expect(transport).toHaveBeenCalledOnce();
+	});
+	it("uses the local preparation approval only for a loopback origin and matching model", () => {
+		const env = {
+			STUDIO_PREPARATION_MODE: "approved",
+			STUDIO_PREPARATION_OPENAI_API_KEY: apiKey,
+			STUDIO_AUTH_ALLOW_LOOPBACK: "true",
+			STUDIO_AUTH_ORIGIN: "http://127.0.0.1:3000",
+			STUDIO_LOCAL_PREPARATION_APPROVAL: JSON.stringify({
+				reference: "local-fixture",
+				approver: "Fixture operator",
+				approvedUse: "Local résumé testing",
+				model: syntheticConfig.model,
+			}),
+		};
+		const local = configuredPreparation(env);
+		expect(local.config).toEqual({
+			mode: "approved",
+			model: syntheticConfig.model,
+			reference: "local-fixture",
+		});
+		expect(local.provider).toBeTypeOf("function");
+		for (const overrides of [
+			{ STUDIO_AUTH_ORIGIN: "https://studio.example.test" },
+			{ STUDIO_AUTH_ALLOW_LOOPBACK: "false" },
+			{ STUDIO_PREPARATION_MODEL: "other-model" },
+			{ STUDIO_LOCAL_PREPARATION_APPROVAL: "{}" },
+		]) {
+			expect(
+				configuredPreparation({ ...env, ...overrides }).provider,
+			).toBeUndefined();
+		}
 	});
 	it("omits inferred or conflicting experience, checks grounded identity, and limits Unicode at character boundaries", () => {
 		const data = syntheticPrompts.profile;
@@ -216,7 +380,7 @@ describe("preparation provider boundary", () => {
 });
 
 const hosted = configuredPreparation();
-it.skipIf(!hosted.provider)(
+it.skipIf(hosted.config.mode !== "synthetic" || !hosted.provider)(
 	"runs all three hosted calls using only the synthetic manifest",
 	async () => {
 		if (!hosted.provider)

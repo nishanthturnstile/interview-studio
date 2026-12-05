@@ -172,6 +172,93 @@ comma separated. Restrict the app listener to that ingress and configure the
 ingress to overwrite `X-Studio-Client-IP` with a single verified client address
 on every request.
 
+## Local AI with LM Studio on Mac
+
+Load a chat model in LM Studio. Then start the loopback API server and list
+the available model IDs.
+
+```sh
+lms server start --port 1234 --bind 127.0.0.1
+curl -fsS http://127.0.0.1:1234/v1/models
+```
+
+Set these values in your local `.env`. Use the model ID returned by LM Studio.
+
+```dotenv
+STUDIO_AI_PROVIDER=lmstudio
+STUDIO_LM_STUDIO_BASE_URL=http://host.docker.internal:1234/v1
+STUDIO_LM_STUDIO_MODEL=qwen/qwen4-35b-a3b
+```
+
+Run `docker compose up -d --build --wait app worker`. The worker uses Vercel
+AI SDK Chat Completions with structured output for résumé, skills, interview
+question, follow-up, and feedback drafts. Set `STUDIO_LM_STUDIO_API_KEY` if
+your LM Studio server requires authentication.
+
+LM Studio mode is available on the loopback Studio stack. Preparation and
+assistance can be opted out independently with
+`STUDIO_PREPARATION_MODE=disabled` and `STUDIO_INTERVIEW_ASSISTANCE_MODE=disabled`.
+
+Set `STUDIO_AI_PROVIDER=openai` for hosted operation and use the approval and
+credential settings below.
+
+### Local speech transcription on Mac
+
+Install whisper.cpp and start its server with the English Whisper Base model.
+Keep the server bound to loopback.
+
+```sh
+brew install whisper-cpp
+mkdir -p "$HOME/.cache/interview-studio/whisper"
+curl -fL https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin \
+  -o "$HOME/.cache/interview-studio/whisper/ggml-base.en.bin"
+whisper-server --host 127.0.0.1 --port 8178 \
+  --model "$HOME/.cache/interview-studio/whisper/ggml-base.en.bin" \
+  --max-context 0 --suppress-nst
+```
+
+Set `STUDIO_CAPTURE_MODE=local` in `.env` and run
+`docker compose up -d --build --wait app`. Docker Compose defaults to
+`http://host.docker.internal:8178`. Set `STUDIO_CAPTURE_LOCAL_URL` if the server
+uses a different port. Local capture shows finalized captions after speech
+pauses or the audio reaches the chunk limit. The existing participant consent
+and transcript retention controls apply.
+
+Use `STUDIO_CAPTURE_MODE=fake` for simulated captions or `disabled` to turn
+capture off. Hosted speech uses `STUDIO_CAPTURE_MODE=approved` with the OpenAI
+settings below.
+
+## Hosted AI preparation with real documents
+
+Once the organization's provider approval is recorded, set
+`STUDIO_PREPARATION_MODE=approved` and set `STUDIO_PREPARATION_MODEL` to the
+approved text model. Use the existing `STUDIO_PREPARATION_OPENAI_API_KEY` if
+it has access to the approved text project.
+
+Set `STUDIO_INTERVIEW_PROVIDER_APPROVAL` to the approval record as single-line
+JSON. It includes `reference`, `approver`, `approvedUse`, and both `text`
+and `speech` objects. Each object includes `project`, `model`, `endpoint`,
+`terms`, `settings`, and `retention`. The text endpoint is `/v1/responses`
+and the speech endpoint is `/v1/realtime`.
+
+For local testing on the loopback Compose stack, `STUDIO_LOCAL_PREPARATION_APPROVAL`
+records the operator's approval for text preparation using the project attached
+to the existing key. Set it to single-line JSON with `reference`, `approver`,
+`approvedUse`, and `model`. This setting applies to text preparation on loopback.
+
+Run `docker compose up -d --build --wait app worker` to apply the settings.
+HR can request suggestions from a successfully extracted résumé or a saved
+job description. Assigned panelists can request questions from their interview.
+
+To test hosted captions and interview assistance on loopback, set
+`STUDIO_CAPTURE_MODE=approved` and `STUDIO_INTERVIEW_ASSISTANCE_MODE=approved`.
+Set `STUDIO_LOCAL_INTERVIEW_APPROVAL` to single-line JSON with `reference`,
+`approver`, `approvedUse`, `text` (the assistance model), and `speech` (the
+capture model). The existing key can be reused by referencing
+`${STUDIO_PREPARATION_OPENAI_API_KEY}` in the local values of
+`STUDIO_CAPTURE_OPENAI_API_KEY` and `STUDIO_ASSISTANCE_OPENAI_API_KEY`.
+Participants still need to consent before capture starts.
+
 ## Web design system
 
 Tailwind CSS v4 runs through the Vite plugin in `apps/web`. Its CSS-first
